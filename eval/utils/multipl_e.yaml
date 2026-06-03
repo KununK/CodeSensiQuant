@@ -1,0 +1,82 @@
+run:
+  name: qwen25-coder-7b-instruct-fp16
+  output_dir: eval/outputs/multipl_e/humaneval-cpp/qwen25-coder-7b-instruct-fp16
+  seed: 0
+  limit: null
+  resume: true
+
+dataset:
+  path: nuprl/MultiPL-E
+  # MultiPL-E v3 does not publish humaneval-py/mbpp-py configs. Python
+  # benchmarks are covered by eval/utils/humaneval.yaml and eval/utils/mbpp.yaml.
+  # Examples: humaneval-cpp, humaneval-java, humaneval-rs, mbpp-cpp.
+  name: humaneval-cpp
+  split: test
+  revision: null
+  task_id_column: name
+  language_column: language
+  prompt_column: prompt
+  tests_column: tests
+  stop_tokens_column: stop_tokens
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-7B-Instruct
+  dtype: fp16
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+  # Supported values:
+  #   none
+  #   bnb_int8
+  #   bnb_nf4
+  bnb_4bit_compute_dtype: bf16
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_quant_type: nf4
+  llm_int8_threshold: 6.0
+
+generation:
+  max_new_tokens: 1024
+  do_sample: false
+  temperature: 0.0
+  top_p: 1.0
+  repetition_penalty: 1.0
+  use_dataset_stop_tokens: true
+  stop_strings:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+    - "\n```"
+
+prompt:
+  # MultiPL-E completion protocol: feed the translated dataset prompt directly.
+  # The hidden tests are appended only for execution, not included in the prompt.
+  use_chat_template: false
+  system: You are an expert programmer. Complete the code exactly as requested.
+  template: "{prompt}"
+
+postprocess:
+  # Basic cleanup only. Dataset stop_tokens are used to cut the completion
+  # before the hidden test suffix is appended.
+  strip_leading_code_fence: true
+  strip_trailing_code_fence: true
+  stop_markers:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+    - "\n```"
+
+execution:
+  # Generate candidates only. Use the official MultiPL-E evaluation container
+  # later for comparable multilingual execution results.
+  enabled: false
+  timeout_seconds: 10
+  stderr_chars: 4000
+  stdout_chars: 4000
+  language_extensions:
+    cpp: cpp
+  local_commands:
+    cpp:
+      compile: ["g++", "-std=c++17", "-O2", "-pipe", "-w", "{source}", "-o", "{binary}"]
+      run: ["{binary}"]

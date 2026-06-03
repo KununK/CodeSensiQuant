@@ -1,0 +1,44 @@
+# Local environments and package caches
+.venv/
+.uv-cache/
+.cache/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime logs
+*.log
+eval/logs/
+quant/logs/
+
+# Generated evaluation and quantization artifacts
+eval/outputs/
+quant/outputs/
+eval/outputs_*/
+quant/outputs_*/
+
+# Model and tensor artifacts
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.gguf
+*.onnx
+
+# Local secrets
+.env
+.env.*
+*.pem
+*.key
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

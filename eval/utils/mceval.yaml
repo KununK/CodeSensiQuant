@@ -1,0 +1,60 @@
+run:
+  name: qwen25-coder-7b-instruct-fp16
+  output_dir: eval/outputs/mceval/generation/qwen25-coder-7b-instruct-fp16
+  seed: 0
+  limit: null
+  resume: true
+
+dataset:
+  path: Multilingual-Multimodal-NLP/McEval
+  # Supported subsets:
+  #   generation: multilingual code generation, 2007 rows
+  #   completion: multilingual code completion/fill-mask, 12017 rows
+  #   explanation: multilingual code explanation, 2007 rows
+  name: generation
+  split: test
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-7B-Instruct
+  dtype: fp16
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+  # Supported values:
+  #   none
+  #   bnb_int8
+  #   bnb_nf4
+  bnb_4bit_compute_dtype: bf16
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_quant_type: nf4
+  llm_int8_threshold: 6.0
+
+generation:
+  max_new_tokens: 1024
+  do_sample: false
+  temperature: 0.0
+  top_p: 1.0
+  repetition_penalty: 1.0
+  stop_strings:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+
+prompt:
+  # McEval's official input format uses the generated answer as raw_generation.
+  # For Qwen instruct models, follow McEval's official inference path and use
+  # the tokenizer chat template around the dataset instruction.
+  use_chat_template: true
+  source_column: instruction
+  system: You are a helpful assistant. Return only the requested code or answer.
+  template: "{instruction}"
+
+postprocess:
+  strip_leading_code_fence: true
+  strip_trailing_code_fence: true
+  stop_markers:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"

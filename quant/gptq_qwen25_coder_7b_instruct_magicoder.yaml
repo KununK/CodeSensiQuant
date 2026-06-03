@@ -1,0 +1,78 @@
+run:
+  seed: 0
+  overwrite: false
+  log_samples: 3
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-7B-Instruct
+  dtype: auto
+  device_map: auto
+  trust_remote_code: false
+  low_cpu_mem_usage: true
+  max_memory: null
+
+calibration:
+  # Supported sources:
+  #   hf_dataset: load a Hugging Face dataset and format rows into calibration text
+  #   jsonl: load local JSONL rows
+  source: hf_dataset
+
+  # Code-oriented Magicoder calibration. Qwen's public GPTQ docs do not disclose
+  # the exact official calibration set; they recommend using representative
+  # training or finetuning data formatted with ChatML.
+  path: ise-uiuc/Magicoder-OSS-Instruct-75K-Instruction-Response
+  name: null
+  split: train
+
+  num_samples: 256
+  # Shuffle across the full Magicoder dataset. Do not filter to one language,
+  # so the calibration distribution is not Python-only.
+  shuffle: true
+  filter: null
+
+  # Local fallback if source=jsonl.
+  jsonl_path: null
+
+  # The resulting strings are passed to transformers.GPTQConfig(dataset=...).
+  use_chat_template: true
+  system_prompt: You are an expert Python programmer.
+  user_template: "{instruction}"
+  assistant_template: "{response}"
+
+  # Used when use_chat_template=false, or if a row does not contain instruction/response.
+  text_template: |-
+    {instruction}
+
+    {response}
+  text_columns: ["instruction", "response"]
+
+quantization_defaults:
+  group_size: 128
+  damp_percent: 0.01
+  desc_act: false
+  act_group_aware: true
+  sym: true
+  true_sequential: true
+  batch_size: 64
+  model_seqlen: 8192
+  max_input_length: 8192
+  cache_block_outputs: true
+  backend: null
+
+save:
+  base_output_dir: quant/outputs/gptq
+  # Available template variables:
+  #   {model}: original model.name_or_path
+  #   {model_slug}: filesystem-safe model identifier
+  #   {bits}: quantization bit width
+  #   {precision}: int4/int8/etc.
+  #   {name}: rendered job name
+  name_template: "{model_slug}-gptq-int{bits}-magicoder"
+  output_dir_template: "{base_output_dir}/{name}"
+  safe_serialization: true
+  max_shard_size: 4GB
+  move_to_cpu_before_save: false
+
+jobs:
+  - bits: 8
+  - bits: 4

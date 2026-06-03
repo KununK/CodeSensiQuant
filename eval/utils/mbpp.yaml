@@ -1,0 +1,85 @@
+run:
+  name: qwen25-coder-7b-instruct-fp16
+  output_dir: eval/outputs/mbpp/qwen25-coder-7b-instruct-fp16
+  seed: 0
+  limit: null
+  resume: true
+
+dataset:
+  path: google-research-datasets/mbpp
+  # MBPP has configs including "full" and "sanitized".
+  # The sanitized test split is a common MBPP evaluation setting.
+  name: sanitized
+  split: test
+  task_id_column: task_id
+  prompt_columns: ["prompt", "text"]
+  code_column: code
+  test_list_column: test_list
+  challenge_test_list_column: challenge_test_list
+  test_setup_column: test_setup_code
+  test_imports_column: test_imports
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-7B-Instruct
+  dtype: fp16
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+  # Supported values:
+  #   none
+  #   bnb_int8
+  #   bnb_nf4
+  bnb_4bit_compute_dtype: bf16
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_quant_type: nf4
+  llm_int8_threshold: 6.0
+
+generation:
+  max_new_tokens: 512
+  do_sample: false
+  temperature: 0.0
+  top_p: 1.0
+  repetition_penalty: 1.0
+  stop_strings:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+    - "[DONE]"
+
+prompt:
+  # Google MBPP official-style prompt:
+  # "You are an expert Python programmer..." + test_list + [BEGIN]/[DONE].
+  # The original paper used task_ids 2, 3, and 4 for three-shot prompting.
+  protocol: google_official
+  use_chat_template: false
+  test_policy: all
+  begin_marker: "[BEGIN]"
+  done_marker: "[DONE]"
+  few_shot:
+    enabled: true
+    split: prompt
+    task_ids: [2, 3, 4]
+    max_examples: 3
+  system: ""
+  template: ""
+
+postprocess:
+  extract_between_markers: true
+  begin_marker: "[BEGIN]"
+  done_marker: "[DONE]"
+  extract_code_fence: true
+  strip_leading_code_fence: true
+  strip_trailing_code_fence: true
+  stop_markers:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+    - "[DONE]"
+
+execution:
+  timeout_seconds: 10
+  stderr_chars: 4000
+  stdout_chars: 4000
+  include_challenge_tests: false

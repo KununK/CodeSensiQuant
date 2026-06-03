@@ -1,0 +1,63 @@
+run:
+  name: qwen25-coder-7b-instruct-fp16
+  output_dir: eval/outputs/bigcodebench/instruct/qwen25-coder-7b-instruct-fp16
+  seed: 0
+  limit: null
+  resume: true
+
+dataset:
+  path: bigcode/bigcodebench
+  # BigCodeBench currently provides versioned HF splits, e.g. v0.1.4.
+  split: v0.1.4
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-7B-Instruct
+  dtype: fp16
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+  # Supported values:
+  #   none
+  #   bnb_int8
+  #   bnb_nf4
+  bnb_4bit_compute_dtype: bf16
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_quant_type: nf4
+  llm_int8_threshold: 6.0
+
+generation:
+  # BigCodeBench official examples use max_new_tokens around 1280.
+  max_new_tokens: 1280
+  do_sample: false
+  temperature: 0.0
+  top_p: 1.0
+  repetition_penalty: 1.0
+  stop_strings:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+
+prompt:
+  # BigCodeBench has two protocols:
+  #   instruct: use instruct_prompt; recommended for instruction/chat models.
+  #   complete: use complete_prompt; direct completion for base/completion models.
+  bcb_split: instruct
+  use_chat_template: true
+  system: You are a helpful assistant. Return only the Python code needed to solve the task.
+
+postprocess:
+  extract_code_fence: true
+  strip_leading_code_fence: true
+  strip_trailing_code_fence: true
+  stop_markers:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+
+execution:
+  enabled: true
+  timeout_seconds: 30
+  stdout_chars: 4000
+  stderr_chars: 4000

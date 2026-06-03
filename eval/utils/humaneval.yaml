@@ -1,0 +1,69 @@
+run:
+  name: qwen25-coder-7b-instruct-fp16
+  output_dir: eval/outputs/humaneval/qwen25-coder-7b-instruct-fp16
+  seed: 0
+  limit: null
+  resume: true
+
+dataset:
+  path: openai/openai_humaneval
+  split: test
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-7B-Instruct
+  dtype: fp16
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+  # Supported values:
+  #   none
+  #   bnb_int8
+  #   bnb_nf4
+  bnb_4bit_compute_dtype: bf16
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_quant_type: nf4
+  llm_int8_threshold: 6.0
+
+generation:
+  max_new_tokens: 1024
+  do_sample: false
+  temperature: 0.0
+  top_p: 1.0
+  repetition_penalty: 1.0
+  # Basic completion stops. These prevent the model from continuing into a new
+  # top-level definition or boilerplate after finishing the target function.
+  stop_strings:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+    - "\nif __name__"
+    - "\nclass "
+    - "\ndef "
+    - "\n```"
+
+prompt:
+  # Standard HumanEval completion protocol: every model receives the same
+  # dataset prompt text. No model-specific chat template or instruction wrapper.
+  use_chat_template: false
+  template: "{prompt}"
+
+postprocess:
+  # Basic text cleanup only. No full-function extraction, repeated-prompt
+  # removal, or indentation repair is applied in this baseline.
+  strip_leading_code_fence: true
+  strip_trailing_code_fence: true
+  stop_markers:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+    - "\nif __name__"
+    - "\nclass "
+    - "\ndef "
+    - "\n```"
+
+execution:
+  timeout_seconds: 10
+  stderr_chars: 4000
+  stdout_chars: 4000
