@@ -22,6 +22,9 @@ quant/outputs/
 eval/outputs_*/
 quant/outputs_*/
 
+# Local project notes
+/README.md
+
 # Model and tensor artifacts
 *.safetensors
 *.bin
