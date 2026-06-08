@@ -92,6 +92,55 @@ mkdir -p eval/logs/batch
 - 外部官方评测结果：`eval/outputs/<dataset>_official_results/<profile>/<mode>/<subset_or_config>/...`
 - 外部官方评测临时文件：`eval/cache/...`，不放在 `eval/outputs/`。
 
+### 模型大小和权重占用统计
+
+如果要比较 fp16/bf16、bnb、GPTQ 官方模型和自量化模型的参数量、checkpoint 体积和有效 bits-per-weight，可以使用：
+
+```bash
+python eval/utils/model_size_report.py \
+  --profile eval/profiles/qwen25_coder_7b_instruct.sh \
+  --output eval/outputs/model_size/qwen25_coder_7b_instruct.csv \
+  --json-output eval/outputs/model_size/qwen25_coder_7b_instruct.json
+```
+
+默认模式不会完整加载模型，只根据模型 config、profile 和权重文件元信息统计。需要真实加载后的 tensor storage / CUDA memory 时，打开：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python eval/utils/model_size_report.py \
+  --profile eval/profiles/qwen25_coder_7b_instruct.sh \
+  --measure-runtime-load \
+  --output eval/outputs/model_size/qwen25_coder_7b_instruct.runtime.csv \
+  --json-output eval/outputs/model_size/qwen25_coder_7b_instruct.runtime.json
+```
+
+如果要统计尚未加入 profile 的单个模型，可以用 `--spec`，格式为 `run_name|model|dtype|quantization`：
+
+```bash
+python eval/utils/model_size_report.py \
+  --spec "smoke-qwen25-coder-7b-instruct-gptq-int2-c4|quant/outputs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int2-c4|auto|none"
+```
+
+只测某一类 run 可以加 `--run-name-glob`：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python eval/utils/model_size_report.py \
+  --profile eval/profiles/qwen25_coder_7b_instruct.sh \
+  --run-name-glob "*bnb*" \
+  --measure-runtime-load
+```
+
+主要字段：
+
+- `params_b`: 参数量，单位 billion。
+- `checkpoint_weight_gib`: checkpoint 中权重文件体积，单位 GiB。
+- `checkpoint_effective_bpw`: checkpoint 权重文件折算到每个参数的 bits-per-weight。
+- `runtime_weight_estimate_gib`: 按 dtype 或 quantization 配置估算的运行时权重体积。
+- `runtime_loaded_tensor_storage_gib`: `--measure-runtime-load` 后真实加载 tensor storage 体积。
+- `runtime_loaded_tensor_storage_bpw`: 真实加载 tensor storage 折算的 bpw，比较 bnb int8/nf4 时优先看这个字段。
+- `cuda_peak_memory_allocated_gib`: 加载期间 PyTorch CUDA peak allocated memory，主要用于观察加载峰值。
+
+`bpw` 是 bits per weight。GPTQ 的实际 bpw 通常高于 nominal bits，因为还包含 scale、zero、group metadata 和未量化模块；bnb 默认估算值是理论下界，真实占用以 `runtime_loaded_tensor_storage_bpw` 为准。
+
 ## 1. HumanEval
 
 smoke 测试：

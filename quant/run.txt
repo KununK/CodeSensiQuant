@@ -1,7 +1,22 @@
 mkdir -p quant/logs/gptq
 
 # ===== Magicoder calibration: full shuffled Magicoder dataset, no language filter =====
+# Quick Magicoder smoke test. Uses a tiny calibration subset and a separate output path.
+CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_7b_instruct_magicoder.yaml \
+  --bits 8 \
+  --num-samples 8 \
+  --output-dir quant/outputs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int8-magicoder \
+  --overwrite 2>&1 | tee quant/logs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int8-magicoder.log
 
+CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_7b_instruct_magicoder.yaml \
+  --bits 2 \
+  --num-samples 8 \
+  --output-dir quant/outputs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int2-magicoder \
+  --overwrite 2>&1 | tee quant/logs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int2-magicoder.log
+
+# Formal
 CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
   --config quant/gptq_qwen25_coder_7b_instruct_magicoder.yaml \
   --bits 8 \
@@ -12,17 +27,33 @@ CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
   --bits 4 \
   --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int4-magicoder.log
 
-# Quick Magicoder smoke test. Uses a tiny calibration subset and a separate output path.
-CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
+CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
   --config quant/gptq_qwen25_coder_7b_instruct_magicoder.yaml \
-  --bits 8 \
-  --num-samples 8 \
-  --output-dir quant/outputs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int8-magicoder \
-  --overwrite 2>&1 | tee quant/logs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int8-magicoder.log
+  --bits 2 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int2-magicoder.log
+
+CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_14b_instruct_magicoder.yaml \
+  --bits 2 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-magicoder.log
 
 
 # ===== C4 calibration: HF C4 dataset, same sampling path as Magicoder =====
+# smoke
+CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_7b_instruct_c4.yaml \
+  --bits 8 \
+  --num-samples 8 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int8-c4.log
 
+CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_7b_instruct_c4.yaml \
+  --bits 2 \
+  --num-samples 8 \
+  --output-dir quant/outputs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int2-c4 \
+  --overwrite 2>&1 | tee quant/logs/gptq/smoke-qwen25-coder-7b-instruct-gptq-int2-c4.log
+
+# Formal
 CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
   --config quant/gptq_qwen25_coder_7b_instruct_c4.yaml \
   --bits 8 \
@@ -33,8 +64,12 @@ CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
   --bits 4 \
   --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int4-c4.log
 
-CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
+CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
   --config quant/gptq_qwen25_coder_7b_instruct_c4.yaml \
-  --bits 8 \
-  --num-samples 8 \
-  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int8-c4.log
+  --bits 2 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int2-c4.log
+
+CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_14b_instruct_c4.yaml \
+  --bits 2 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-c4.log

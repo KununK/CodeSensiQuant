@@ -1,0 +1,624 @@
+from __future__ import annotations
+
+import argparse
+import csv
+import fnmatch
+import gc
+import json
+import math
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import torch
+from accelerate import init_empty_weights
+from huggingface_hub import HfApi
+from transformers import AutoConfig, AutoModelForCausalLM
+
+
+DTYPE_BITS = {
+    "fp32": 32,
+    "float32": 32,
+    "fp16": 16,
+    "float16": 16,
+    "bf16": 16,
+    "bfloat16": 16,
+}
+
+TORCH_DTYPES = {
+    "auto": "auto",
+    "fp32": torch.float32,
+    "float32": torch.float32,
+    "fp16": torch.float16,
+    "float16": torch.float16,
+    "bf16": torch.bfloat16,
+    "bfloat16": torch.bfloat16,
+}
+
+TORCH_DTYPE_BITS = {
+    torch.float32: 32,
+    torch.float16: 16,
+    torch.bfloat16: 16,
+    torch.float64: 64,
+}
+
+WEIGHT_SUFFIXES = (".safetensors", ".bin")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Report parameter count, checkpoint weight size, and effective bits per weight "
+            "for CodeSensiQuant eval profile entries."
+        )
+    )
+    parser.add_argument(
+        "--profile",
+        action="append",
+        default=[],
+        help="Eval profile shell file containing RUN_SPECS entries. Can be repeated.",
+    )
+    parser.add_argument(
+        "--spec",
+        action="append",
+        default=[],
+        help="Single run spec: run_name|model|dtype|quantization. Can be repeated.",
+    )
+    parser.add_argument(
+        "--run-name-glob",
+        action="append",
+        default=[],
+        help="Only include run names matching this shell glob. Can be repeated, e.g. '*bnb*'.",
+    )
+    parser.add_argument(
+        "--measure-runtime-load",
+        action="store_true",
+        help=(
+            "Actually load each selected model and measure registered tensor storage plus CUDA memory. "
+            "Use --run-name-glob to avoid accidentally loading every profile entry."
+        ),
+    )
+    parser.add_argument(
+        "--device-map",
+        default="auto",
+        help="device_map used only with --measure-runtime-load. Default: auto.",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Optional CSV output path. Parent directories are created automatically.",
+    )
+    parser.add_argument(
+        "--json-output",
+        default=None,
+        help="Optional JSON output path. Parent directories are created automatically.",
+    )
+    parser.add_argument(
+        "--local-files-only",
+        action="store_true",
+        help="Do not query the Hugging Face Hub. Remote checkpoint size may be unavailable.",
+    )
+    parser.add_argument(
+        "--trust-remote-code",
+        action="store_true",
+        help="Pass trust_remote_code=True when loading model configs.",
+    )
+    parser.add_argument(
+        "--fail-fast",
+        action="store_true",
+        help="Stop at the first model that cannot be inspected.",
+    )
+    return parser.parse_args()
+
+
+def parse_profile(path: str | Path) -> list[str]:
+    text = Path(path).read_text(encoding="utf-8")
+    specs: list[str] = []
+    for line in text.splitlines():
+        match = re.match(r"""^\s*["']([^"']+)["']\s*$""", line)
+        if match and match.group(1).count("|") == 3:
+            specs.append(match.group(1))
+    return specs
+
+
+def parse_spec(spec: str) -> dict[str, str]:
+    parts = spec.split("|")
+    if len(parts) != 4:
+        raise ValueError(f"Invalid spec {spec!r}; expected run_name|model|dtype|quantization")
+    run_name, model, dtype, quantization = [part.strip() for part in parts]
+    if not run_name or not model or not dtype or not quantization:
+        raise ValueError(f"Invalid empty field in spec: {spec!r}")
+    return {
+        "run_name": run_name,
+        "model": model,
+        "dtype": dtype,
+        "quantization": quantization,
+    }
+
+
+def should_include_run(run_name: str, patterns: list[str]) -> bool:
+    if not patterns:
+        return True
+    return any(fnmatch.fnmatch(run_name, pattern) for pattern in patterns)
+
+
+def is_local_model(model: str) -> bool:
+    return Path(model).expanduser().exists()
+
+
+def is_weight_file(filename: str) -> bool:
+    name = Path(filename).name
+    lower = name.lower()
+    if lower.endswith(".safetensors"):
+        return True
+    if lower.startswith("pytorch_model") and lower.endswith(".bin"):
+        return True
+    if lower.startswith("model") and lower.endswith(".bin"):
+        return True
+    return False
+
+
+def local_weight_bytes(model_path: str | Path) -> int | None:
+    root = Path(model_path).expanduser()
+    if not root.exists():
+        return None
+    if root.is_file():
+        return root.stat().st_size if is_weight_file(root.name) else None
+
+    total = 0
+    matched = False
+    for path in root.rglob("*"):
+        if path.is_file() and is_weight_file(path.name):
+            total += path.stat().st_size
+            matched = True
+    return total if matched else None
+
+
+def remote_weight_bytes(model_id: str) -> int | None:
+    api = HfApi(endpoint=os.environ.get("HF_ENDPOINT"))
+    info = api.model_info(model_id, files_metadata=True)
+    total = 0
+    matched = False
+    for sibling in info.siblings:
+        name = getattr(sibling, "rfilename", "")
+        size = getattr(sibling, "size", None)
+        if name and size is not None and is_weight_file(name):
+            total += int(size)
+            matched = True
+    return total if matched else None
+
+
+def bytes_to_gib(value: int | float | None) -> float | None:
+    if value is None:
+        return None
+    return float(value) / 1024**3
+
+
+def format_optional_float(value: float | None, digits: int = 4) -> str:
+    if value is None or math.isnan(value):
+        return ""
+    return f"{value:.{digits}f}"
+
+
+def config_torch_dtype_name(config: Any) -> str:
+    dtype = getattr(config, "torch_dtype", None)
+    if dtype is None:
+        return ""
+    return str(dtype).replace("torch.", "")
+
+
+def dtype_bits_from_config(config: Any) -> int | None:
+    dtype = getattr(config, "torch_dtype", None)
+    return TORCH_DTYPE_BITS.get(dtype)
+
+
+def nominal_bits(dtype: str, quantization: str, config: Any) -> int | None:
+    quantization = quantization.lower()
+    dtype = dtype.lower()
+
+    if quantization == "bnb_int8":
+        return 8
+    if quantization == "bnb_nf4":
+        return 4
+
+    qcfg = getattr(config, "quantization_config", None)
+    if isinstance(qcfg, dict):
+        bits = qcfg.get("bits")
+        if bits is not None:
+            try:
+                return int(bits)
+            except (TypeError, ValueError):
+                pass
+
+    if dtype == "auto":
+        return dtype_bits_from_config(config)
+    return DTYPE_BITS.get(dtype)
+
+
+def count_parameters_from_config(config: Any, trust_remote_code: bool) -> int:
+    with init_empty_weights():
+        empty_model = AutoModelForCausalLM.from_config(
+            config,
+            trust_remote_code=trust_remote_code,
+        )
+    return int(sum(parameter.numel() for parameter in empty_model.parameters()))
+
+
+def load_config(model: str, trust_remote_code: bool, local_files_only: bool) -> Any:
+    return AutoConfig.from_pretrained(
+        model,
+        trust_remote_code=trust_remote_code,
+        local_files_only=local_files_only if not is_local_model(model) else False,
+    )
+
+
+def runtime_weight_bytes_estimate(
+    params: int,
+    dtype: str,
+    quantization: str,
+    config: Any,
+    checkpoint_bytes: int | None,
+) -> tuple[int | None, str]:
+    quantization = quantization.lower()
+    dtype = dtype.lower()
+
+    if quantization in {"bnb_int8", "bnb_nf4"}:
+        bits = nominal_bits(dtype, quantization, config)
+        if bits is None:
+            return None, "bnb_lower_bound"
+        return int(params * bits / 8), "bnb_lower_bound_excludes_metadata"
+
+    qcfg = getattr(config, "quantization_config", None)
+    if isinstance(qcfg, dict) and qcfg.get("bits") is not None:
+        if checkpoint_bytes is not None:
+            return checkpoint_bytes, "quantized_checkpoint_size"
+        bits = nominal_bits(dtype, quantization, config)
+        if bits is not None:
+            return int(params * bits / 8), "quantized_nominal_lower_bound"
+        return None, "quantized_unknown"
+
+    bits = nominal_bits(dtype, quantization, config)
+    if bits is None:
+        return None, "unknown_dtype"
+    return int(params * bits / 8), "dtype_theoretical"
+
+
+def build_runtime_quantization_config(quantization: str) -> Any | None:
+    quantization = quantization.lower()
+    if quantization == "none":
+        return None
+
+    from transformers import BitsAndBytesConfig
+
+    if quantization == "bnb_int8":
+        return BitsAndBytesConfig(load_in_8bit=True, llm_int8_threshold=6.0)
+    if quantization == "bnb_nf4":
+        return BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_quant_type="nf4",
+        )
+    raise ValueError(f"Unsupported runtime quantization for measurement: {quantization}")
+
+
+def unique_tensor_storage_bytes(model: Any) -> int:
+    seen: set[tuple[int, int]] = set()
+    total = 0
+    tensors = list(model.parameters()) + list(model.buffers())
+    for tensor in tensors:
+        if tensor.device.type == "meta":
+            continue
+        try:
+            storage = tensor.untyped_storage()
+            key = (storage.data_ptr(), storage.nbytes())
+            nbytes = storage.nbytes()
+        except RuntimeError:
+            key = (tensor.data_ptr(), tensor.numel() * tensor.element_size())
+            nbytes = tensor.numel() * tensor.element_size()
+        if key in seen:
+            continue
+        seen.add(key)
+        total += int(nbytes)
+    return total
+
+
+def measure_runtime_load(
+    spec: dict[str, str],
+    trust_remote_code: bool,
+    local_files_only: bool,
+    device_map: str,
+) -> dict[str, Any]:
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+        before_allocated = torch.cuda.memory_allocated()
+    else:
+        before_allocated = None
+
+    model_kwargs: dict[str, Any] = {
+        "device_map": device_map,
+        "trust_remote_code": trust_remote_code,
+        "local_files_only": local_files_only if not is_local_model(spec["model"]) else False,
+    }
+    dtype = TORCH_DTYPES.get(spec["dtype"].lower())
+    if dtype is None:
+        raise ValueError(f"Unsupported dtype for runtime measurement: {spec['dtype']}")
+    model_kwargs["dtype"] = dtype
+
+    quantization_config = build_runtime_quantization_config(spec["quantization"])
+    if quantization_config is not None:
+        model_kwargs["quantization_config"] = quantization_config
+
+    with torch.no_grad():
+        model = AutoModelForCausalLM.from_pretrained(spec["model"], **model_kwargs)
+    model.eval()
+
+    tensor_bytes = unique_tensor_storage_bytes(model)
+    hf_device_map = getattr(model, "hf_device_map", None)
+
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+        after_allocated = torch.cuda.memory_allocated()
+        peak_allocated = torch.cuda.max_memory_allocated()
+        cuda_delta = after_allocated - int(before_allocated or 0)
+    else:
+        after_allocated = None
+        peak_allocated = None
+        cuda_delta = None
+
+    del model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    return {
+        "runtime_loaded_tensor_storage_bytes": tensor_bytes,
+        "runtime_loaded_tensor_storage_gib": bytes_to_gib(tensor_bytes),
+        "cuda_memory_allocated_delta_bytes": cuda_delta,
+        "cuda_memory_allocated_delta_gib": bytes_to_gib(cuda_delta),
+        "cuda_peak_memory_allocated_bytes": peak_allocated,
+        "cuda_peak_memory_allocated_gib": bytes_to_gib(peak_allocated),
+        "hf_device_map": json.dumps(hf_device_map, ensure_ascii=False, sort_keys=True)
+        if hf_device_map is not None
+        else "",
+    }
+
+
+def report_one(
+    spec: dict[str, str],
+    trust_remote_code: bool,
+    local_files_only: bool,
+    caches: dict[str, Any],
+    measure_runtime_load_enabled: bool,
+    device_map: str,
+) -> dict[str, Any]:
+    model = spec["model"]
+
+    if model not in caches:
+        config = load_config(model, trust_remote_code, local_files_only)
+        params = count_parameters_from_config(config, trust_remote_code)
+        caches[model] = {"config": config, "params": params}
+    else:
+        config = caches[model]["config"]
+        params = caches[model]["params"]
+
+    if is_local_model(model):
+        checkpoint_bytes = local_weight_bytes(model)
+        size_source = "local_files"
+    elif local_files_only:
+        checkpoint_bytes = None
+        size_source = "unavailable_local_files_only"
+    else:
+        checkpoint_bytes = remote_weight_bytes(model)
+        size_source = "hf_metadata"
+
+    runtime_bytes, runtime_kind = runtime_weight_bytes_estimate(
+        params=params,
+        dtype=spec["dtype"],
+        quantization=spec["quantization"],
+        config=config,
+        checkpoint_bytes=checkpoint_bytes,
+    )
+
+    qcfg = getattr(config, "quantization_config", None)
+    qcfg_bits = qcfg.get("bits") if isinstance(qcfg, dict) else None
+    qcfg_method = qcfg.get("quant_method") if isinstance(qcfg, dict) else None
+
+    checkpoint_bpw = None
+    if checkpoint_bytes is not None and params > 0:
+        checkpoint_bpw = 8 * checkpoint_bytes / params
+
+    runtime_bpw = None
+    if runtime_bytes is not None and params > 0:
+        runtime_bpw = 8 * runtime_bytes / params
+
+    row = {
+        **spec,
+        "params": params,
+        "params_b": params / 1e9,
+        "nominal_bits": nominal_bits(spec["dtype"], spec["quantization"], config),
+        "config_torch_dtype": config_torch_dtype_name(config),
+        "quant_config_bits": qcfg_bits,
+        "quant_method": qcfg_method,
+        "checkpoint_weight_bytes": checkpoint_bytes,
+        "checkpoint_weight_gib": bytes_to_gib(checkpoint_bytes),
+        "checkpoint_effective_bpw": checkpoint_bpw,
+        "checkpoint_size_source": size_source,
+        "runtime_weight_estimate_bytes": runtime_bytes,
+        "runtime_weight_estimate_gib": bytes_to_gib(runtime_bytes),
+        "runtime_effective_bpw_estimate": runtime_bpw,
+        "runtime_estimate_kind": runtime_kind,
+    }
+    if measure_runtime_load_enabled:
+        row.update(
+            measure_runtime_load(
+                spec,
+                trust_remote_code=trust_remote_code,
+                local_files_only=local_files_only,
+                device_map=device_map,
+            )
+        )
+        loaded_bytes = row.get("runtime_loaded_tensor_storage_bytes")
+        if loaded_bytes is not None and params > 0:
+            row["runtime_loaded_tensor_storage_bpw"] = 8 * int(loaded_bytes) / params
+    return row
+
+
+def write_csv(path: str | Path, rows: list[dict[str, Any]]) -> None:
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = [
+        "run_name",
+        "model",
+        "dtype",
+        "quantization",
+        "params",
+        "params_b",
+        "nominal_bits",
+        "config_torch_dtype",
+        "quant_config_bits",
+        "quant_method",
+        "checkpoint_weight_gib",
+        "checkpoint_effective_bpw",
+        "checkpoint_size_source",
+        "runtime_weight_estimate_gib",
+        "runtime_effective_bpw_estimate",
+        "runtime_estimate_kind",
+        "runtime_loaded_tensor_storage_gib",
+        "runtime_loaded_tensor_storage_bpw",
+        "cuda_memory_allocated_delta_gib",
+        "cuda_peak_memory_allocated_gib",
+        "hf_device_map",
+        "error",
+    ]
+    with output.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            formatted = dict(row)
+            for key in (
+                "params_b",
+                "checkpoint_weight_gib",
+                "checkpoint_effective_bpw",
+                "runtime_weight_estimate_gib",
+                "runtime_effective_bpw_estimate",
+                "runtime_loaded_tensor_storage_gib",
+                "runtime_loaded_tensor_storage_bpw",
+                "cuda_memory_allocated_delta_gib",
+                "cuda_peak_memory_allocated_gib",
+            ):
+                formatted[key] = format_optional_float(formatted.get(key), 4)
+            writer.writerow({key: formatted.get(key, "") for key in fieldnames})
+
+
+def print_markdown(rows: list[dict[str, Any]]) -> None:
+    headers = [
+        "run_name",
+        "params(B)",
+        "nominal_bits",
+        "ckpt GiB",
+        "ckpt bpw",
+        "runtime GiB est.",
+        "runtime bpw est.",
+        "loaded tensor GiB",
+        "loaded tensor bpw",
+        "CUDA delta GiB",
+        "CUDA peak GiB",
+        "runtime kind",
+        "error",
+    ]
+    print("| " + " | ".join(headers) + " |")
+    print("| " + " | ".join(["---"] * len(headers)) + " |")
+    for row in rows:
+        values = [
+            row["run_name"],
+            format_optional_float(row.get("params_b"), 3),
+            "" if row.get("nominal_bits") is None else str(row["nominal_bits"]),
+            format_optional_float(row.get("checkpoint_weight_gib"), 3),
+            format_optional_float(row.get("checkpoint_effective_bpw"), 3),
+            format_optional_float(row.get("runtime_weight_estimate_gib"), 3),
+            format_optional_float(row.get("runtime_effective_bpw_estimate"), 3),
+            format_optional_float(row.get("runtime_loaded_tensor_storage_gib"), 3),
+            format_optional_float(row.get("runtime_loaded_tensor_storage_bpw"), 3),
+            format_optional_float(row.get("cuda_memory_allocated_delta_gib"), 3),
+            format_optional_float(row.get("cuda_peak_memory_allocated_gib"), 3),
+            str(row.get("runtime_estimate_kind", "")),
+            str(row.get("error", "")),
+        ]
+        print("| " + " | ".join(values) + " |")
+
+
+def error_row(spec: dict[str, str], exc: Exception) -> dict[str, Any]:
+    return {
+        **spec,
+        "params": None,
+        "params_b": None,
+        "nominal_bits": None,
+        "config_torch_dtype": "",
+        "quant_config_bits": None,
+        "quant_method": None,
+        "checkpoint_weight_bytes": None,
+        "checkpoint_weight_gib": None,
+        "checkpoint_effective_bpw": None,
+        "checkpoint_size_source": "error",
+        "runtime_weight_estimate_bytes": None,
+        "runtime_weight_estimate_gib": None,
+        "runtime_effective_bpw_estimate": None,
+        "runtime_estimate_kind": "error",
+        "runtime_loaded_tensor_storage_bytes": None,
+        "runtime_loaded_tensor_storage_gib": None,
+        "runtime_loaded_tensor_storage_bpw": None,
+        "cuda_memory_allocated_delta_bytes": None,
+        "cuda_memory_allocated_delta_gib": None,
+        "cuda_peak_memory_allocated_bytes": None,
+        "cuda_peak_memory_allocated_gib": None,
+        "hf_device_map": "",
+        "error": f"{type(exc).__name__}: {exc}",
+    }
+
+
+def main() -> None:
+    args = parse_args()
+    raw_specs: list[str] = []
+    for profile in args.profile:
+        raw_specs.extend(parse_profile(profile))
+    raw_specs.extend(args.spec)
+    if not raw_specs:
+        raise SystemExit("Provide at least one --profile or --spec.")
+
+    caches: dict[str, Any] = {}
+    rows = []
+    for spec_text in raw_specs:
+        spec = parse_spec(spec_text)
+        if not should_include_run(spec["run_name"], args.run_name_glob):
+            continue
+        try:
+            rows.append(
+                report_one(
+                    spec,
+                    trust_remote_code=bool(args.trust_remote_code),
+                    local_files_only=bool(args.local_files_only),
+                    caches=caches,
+                    measure_runtime_load_enabled=bool(args.measure_runtime_load),
+                    device_map=str(args.device_map),
+                )
+            )
+        except Exception as exc:
+            if args.fail_fast:
+                raise
+            rows.append(error_row(spec, exc))
+
+    print_markdown(rows)
+
+    if args.output:
+        write_csv(args.output, rows)
+    if args.json_output:
+        output = Path(args.json_output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

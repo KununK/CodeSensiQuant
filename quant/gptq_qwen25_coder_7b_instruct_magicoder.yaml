@@ -76,3 +76,4 @@ save:
 jobs:
   - bits: 8
   - bits: 4
+  - bits: 2

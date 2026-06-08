@@ -1,0 +1,60 @@
+run:
+  seed: 0
+  overwrite: false
+  log_samples: 3
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-14B-Instruct
+  dtype: auto
+  device_map: auto
+  trust_remote_code: false
+  low_cpu_mem_usage: true
+  max_memory: null
+
+calibration:
+  # Same C4 sampling path as the 7B C4 config, only changing the target model.
+  source: hf_dataset
+
+  path: allenai/c4
+  name: en
+  split: train
+  streaming: true
+  num_samples: 256
+  shuffle: true
+  filter: null
+  jsonl_path: null
+
+  use_chat_template: false
+  system_prompt: ""
+  user_template: "{instruction}"
+  assistant_template: "{response}"
+  text_template: "{text}"
+  text_columns: ["text"]
+
+quantization_defaults:
+  group_size: 128
+  damp_percent: 0.01
+  desc_act: false
+  act_group_aware: true
+  sym: true
+  true_sequential: true
+  # C4 rows are long and 14B activations are large. Keep sequence length aligned
+  # with the 7B C4 config, but reduce batch size for memory headroom.
+  batch_size: 16
+  model_seqlen: 4096
+  max_input_length: 4096
+  cache_block_outputs: true
+  backend: null
+
+save:
+  base_output_dir: quant/outputs/gptq
+  name_template: "{model_slug}-gptq-int{bits}-c4"
+  output_dir_template: "{base_output_dir}/{name}"
+  safe_serialization: true
+  max_shard_size: 4GB
+  move_to_cpu_before_save: false
+
+jobs:
+  - bits: 8
+  - bits: 4
+  - bits: 2
