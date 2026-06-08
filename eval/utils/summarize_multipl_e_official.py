@@ -11,7 +11,7 @@ from typing import Any
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Summarize official MultiPL-E result files.")
     parser.add_argument("--result-root", default="eval/outputs/multipl_e_official_results")
-    parser.add_argument("--output", default="eval/outputs/multipl_e_official_summary.csv")
+    parser.add_argument("--output", default=None)
     return parser.parse_args()
 
 
@@ -59,7 +59,7 @@ def summarize_run(run_dir: Path) -> dict[str, Any]:
 def main() -> None:
     args = parse_args()
     result_root = Path(args.result_root)
-    output = Path(args.output)
+    output = Path(args.output) if args.output else result_root / "summary.csv"
     run_dirs = sorted(path for path in result_root.glob("*/*") if path.is_dir())
     if not run_dirs:
         run_dirs = sorted(path for path in result_root.glob("*") if path.is_dir())

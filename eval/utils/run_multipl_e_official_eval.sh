@@ -20,8 +20,8 @@ MULTIPLE_REPO="${MULTIPLE_REPO:-${QUANT_ROOT_DEFAULT}/MultiPL-E}"
 EXPORT_INPUT_ROOT="${EXPORT_INPUT_ROOT:-${CSQ_ROOT_DEFAULT}/eval/outputs/multipl_e}"
 INPUT_ROOT="${INPUT_ROOT:-${CSQ_ROOT_DEFAULT}/eval/outputs/multipl_e_official_inputs}"
 RESULT_ROOT="${RESULT_ROOT:-${CSQ_ROOT_DEFAULT}/eval/outputs/multipl_e_official_results}"
-PASSK_CSV="${PASSK_CSV:-${CSQ_ROOT_DEFAULT}/eval/outputs/multipl_e_official_passk.csv}"
-SUMMARY_CSV="${SUMMARY_CSV:-${CSQ_ROOT_DEFAULT}/eval/outputs/multipl_e_official_summary.csv}"
+PASSK_CSV="${PASSK_CSV:-${RESULT_ROOT}/passk.csv}"
+SUMMARY_CSV="${SUMMARY_CSV:-${RESULT_ROOT}/summary.csv}"
 CONTAINER_IMAGE="${CONTAINER_IMAGE:-multipl-e-eval}"
 CONTAINER_ENGINE="${CONTAINER_ENGINE:-docker}"
 CONTAINER_USER="${CONTAINER_USER:-$(id -u):$(id -g)}"
@@ -62,7 +62,7 @@ fi
 python eval/utils/export_multipl_e_official.py \
   "${export_args[@]}"
 
-mkdir -p "${RESULT_ROOT}"
+mkdir -p "${RESULT_ROOT}" "$(dirname "${PASSK_CSV}")" "$(dirname "${SUMMARY_CSV}")"
 
 "${CONTAINER_ENGINE}" run \
   --rm \

@@ -17,6 +17,7 @@ eval/logs/
 quant/logs/
 
 # Generated evaluation and quantization artifacts
+eval/cache/
 eval/outputs/
 quant/outputs/
 eval/outputs_*/

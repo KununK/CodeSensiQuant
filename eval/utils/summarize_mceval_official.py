@@ -10,7 +10,7 @@ from typing import Any
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Summarize official McEval result files.")
     parser.add_argument("--result-root", default="eval/outputs/mceval_official_results")
-    parser.add_argument("--output", default="eval/outputs/mceval_official_summary.csv")
+    parser.add_argument("--output", default=None)
     return parser.parse_args()
 
 
@@ -61,7 +61,7 @@ def summarize_file(result_root: Path, path: Path) -> list[dict[str, Any]]:
 def main() -> None:
     args = parse_args()
     result_root = Path(args.result_root)
-    output = Path(args.output)
+    output = Path(args.output) if args.output else result_root / "summary.csv"
     files = sorted(
         path
         for path in result_root.rglob("*.jsonl")

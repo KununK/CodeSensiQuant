@@ -1,6 +1,6 @@
 # CodeSensiQuant Evaluation Commands
 
-本文档说明如何在 `eval/` 下运行 7 个代码评测集：
+本文档说明如何在 `eval/` 下运行 9 个代码评测集：
 
 - HumanEval: `openai/openai_humaneval`
 - HumanEval+: `evalplus/humanevalplus`
@@ -9,8 +9,23 @@
 - MultiPL-E: `nuprl/MultiPL-E`
 - McEval: `Multilingual-Multimodal-NLP/McEval`
 - BigCodeBench: `bigcode/bigcodebench`
+- SWE-bench Verified: `SWE-bench/SWE-bench_Verified`
+- SWE-bench Multilingual: `SWE-bench/SWE-bench_Multilingual`
 
 前半部分给出“单独对一个模型测试一个数据集”的直接命令，不依赖批量入口脚本。后半部分给出按模型 profile 批量复现的脚本入口。
+
+## 目录结构
+
+```text
+eval/
+├── batch/          # smoke/full 批量入口
+├── profiles/       # 模型矩阵 profile
+├── utils/          # 数据集 runner、YAML 配置、official eval wrapper
+├── postprocess/    # 旧版强后处理 HumanEval 备份
+├── cache/          # 本地生成缓存，Git 忽略
+├── logs/           # 运行日志，Git 忽略
+└── outputs/        # 评测输出，Git 忽略
+```
 
 ## 0. 通用约定
 
@@ -53,6 +68,29 @@ export RUN_NAME="qwen25-coder-7b-instruct-gptq-int4"
 export DTYPE="auto"
 export QUANTIZATION="none"
 ```
+
+### 日志和输出约定
+
+本项目现在使用两类日志：
+
+- `eval/logs/<dataset>/<run_name>.log`: Python runner 日志。对 HumanEval、MBPP、BigCodeBench 这类本地执行数据集，它同时包含生成和本地测试；对 MultiPL-E、McEval、SWE-bench 这类外部官方评测数据集，它只包含候选生成。
+- `eval/logs/<dataset>/<subset_or_config>/<run_name>.official.log` 或 `eval/logs/<dataset>/<subset_or_config>/official_<profile>_<mode>.log`: Docker/official harness 日志。只有需要外部官方评测的数据集才有。
+
+如果你在命令外层又加：
+
+```bash
+mkdir -p eval/logs/batch
+... 2>&1 | tee eval/logs/batch/my_full_batch.log
+```
+
+这个外层日志会包含整个 batch 的所有 stdout/stderr，包括生成日志和 official eval 日志；它是便于观察长任务的总日志，不替代 `eval/logs/` 下的结构化 per-run 日志。
+
+输出目录约定：
+
+- 本地直接评测：`eval/outputs/<dataset>/<run_name>/`
+- 带子集/配置的数据集：`eval/outputs/<dataset>/<subset_or_config>/<run_name>/`
+- 外部官方评测结果：`eval/outputs/<dataset>_official_results/<profile>/<mode>/<subset_or_config>/...`
+- 外部官方评测临时文件：`eval/cache/...`，不放在 `eval/outputs/`。
 
 ## 1. HumanEval
 
@@ -224,6 +262,12 @@ export MULTIPLE_REPO="$(pwd)/../MultiPL-E"
 export MULTIPLE_IMAGE="multipl-e-eval"
 ```
 
+注意：当前通用 MultiPL-E 官方评测镜像不一定支持 Ada / Dart 子集。项目 batch 脚本默认跳过 `humaneval-adb`、`humaneval-dart` 和 `mbpp-adb` 的候选生成与 official Docker eval，避免出现 `ModuleNotFoundError: No module named 'eval_adb'` 或 `ModuleNotFoundError: No module named 'eval_dart'`。official summary/CSV 中不会包含这些子集。只有在你准备了兼容这些语言的评测镜像后，才建议设置：
+
+```bash
+MULTIPL_E_SKIP_UNSUPPORTED_DATASETS=0
+```
+
 ### 6.2 对单个 MultiPL-E config 测一个模型
 
 smoke 示例使用 `humaneval-cpp`：
@@ -284,11 +328,11 @@ if [[ "${#MULTIPLE_RESULT_DIRS[@]}" -eq 0 ]]; then
 fi
 
 python "${MULTIPLE_REPO}/pass_k.py" "${MULTIPLE_RESULT_DIRS[@]}" \
-  | tee "eval/outputs/multipl_e_official_passk_manual_${MULTIPLE_DATASET}_${RUN_NAME}.csv"
+  | tee "${MULTIPLE_OFFICIAL_RESULT}/passk.csv"
 
 python eval/utils/summarize_multipl_e_official.py \
   --result-root "${MULTIPLE_OFFICIAL_RESULT}" \
-  --output "eval/outputs/multipl_e_official_summary_manual_${MULTIPLE_DATASET}_${RUN_NAME}.csv"
+  --output "${MULTIPLE_OFFICIAL_RESULT}/summary.csv"
 ```
 
 ### 6.6 正式跑全部 MultiPL-E configs
@@ -309,7 +353,7 @@ MULTIPLE_DATASETS=(
 )
 ```
 
-对每个 `${MULTIPLE_DATASET}` 重复 6.2 到 6.5。
+对每个 `${MULTIPLE_DATASET}` 重复 6.2 到 6.5。使用 batch 脚本时，`humaneval-adb`、`humaneval-dart` 和 `mbpp-adb` 默认整体跳过，原因见 6.1。
 
 ## 7. McEval
 
@@ -368,7 +412,7 @@ export MCEVAL_IMAGE="mceval-csq"
 注意：McEval 官方脚本会在仓库里的 `eval/tmp` 写临时文件。项目批量脚本不会使用 `../McEval/eval/tmp`，而是把本项目下的临时目录挂载到容器内：
 
 ```text
-eval/outputs/mceval_official_tmp/
+eval/cache/mceval_official_tmp/
 ```
 
 这样可以避免官方仓库中历史 Docker 临时文件属于 `nobody:nogroup` 后导致后续评测权限错误。
@@ -406,7 +450,7 @@ explanation
 
 ```bash
 export MCEVAL_RESULT_ROOT="eval/outputs/mceval_official_results/manual/${MCEVAL_SUBSET}/${RUN_NAME}"
-export MCEVAL_TMP_ROOT="eval/outputs/mceval_official_tmp/manual/${MCEVAL_SUBSET}/${RUN_NAME}"
+export MCEVAL_TMP_ROOT="eval/cache/mceval_official_tmp/manual/${MCEVAL_SUBSET}/${RUN_NAME}"
 rm -rf "${MCEVAL_RESULT_ROOT}"
 rm -rf "${MCEVAL_TMP_ROOT}"
 mkdir -p "${MCEVAL_RESULT_ROOT}"
@@ -435,11 +479,153 @@ rm -rf "${MCEVAL_TMP_ROOT}"
 
 ```bash
 python eval/utils/summarize_mceval_official.py \
-  --result-root "eval/outputs/mceval_official_results/manual/${MCEVAL_SUBSET}" \
-  --output "eval/outputs/mceval_official_summary_manual_${MCEVAL_SUBSET}_${RUN_NAME}.csv"
+  --result-root "${MCEVAL_RESULT_ROOT}" \
+  --output "${MCEVAL_RESULT_ROOT}/summary.csv"
 ```
 
-## 8. 按模型 profile 批量复现
+## 8. SWE-bench Verified / Multilingual
+
+SWE-bench 任务不是单文件代码补全，而是给定真实 GitHub issue，让模型生成可应用到仓库的 unified diff patch。当前项目使用 SWE-bench 官方 `create_text_dataset` 生成好的 `style-3 + oracle file_source` 文本数据；生成阶段直接读取 `text` 字段，不再现场 clone 仓库拼接 context，也不会把 gold patch 内容喂给模型。
+
+已生成好的数据应保留在：
+
+```text
+eval/cache/swebench_text_datasets/SWE-bench__SWE-bench_Verified__style-3__fs-oracle
+eval/cache/swebench_text_datasets/SWE-bench__SWE-bench_Multilingual__style-3__fs-oracle
+```
+
+如果这两个目录不存在，需要先用 SWE-bench 官方脚本生成一次。生成过程可能需要访问 GitHub 仓库，完成后后续模型测试不再需要这一步。
+
+```bash
+python -m swebench.inference.make_datasets.create_text_dataset \
+  --dataset_name_or_path SWE-bench/SWE-bench_Verified \
+  --splits test \
+  --output_dir eval/cache/swebench_text_datasets \
+  --prompt_style style-3 \
+  --file_source oracle
+
+python -m swebench.inference.make_datasets.create_text_dataset \
+  --dataset_name_or_path SWE-bench/SWE-bench_Multilingual \
+  --splits test \
+  --output_dir eval/cache/swebench_text_datasets \
+  --prompt_style style-3 \
+  --file_source oracle
+```
+
+### 8.1 生成 SWE-bench Verified predictions
+
+smoke 测试：
+
+```bash
+mkdir -p eval/logs/swebench/verified
+
+python eval/utils/run_swebench.py \
+  --config eval/utils/swebench_verified.yaml \
+  --dataset-split test \
+  --model "${MODEL}" \
+  --dtype "${DTYPE}" \
+  --quantization "${QUANTIZATION}" \
+  --limit "${LIMIT}" \
+  --output-dir "eval/outputs/swebench/verified/${RUN_NAME}" \
+  --no-resume 2>&1 | tee "eval/logs/swebench/verified/${RUN_NAME}.log"
+```
+
+正式完整测试：删除 `--limit "${LIMIT}"`。
+
+### 8.2 生成 SWE-bench Multilingual predictions
+
+smoke 测试：
+
+```bash
+mkdir -p eval/logs/swebench/multilingual
+
+python eval/utils/run_swebench.py \
+  --config eval/utils/swebench_multilingual.yaml \
+  --dataset-split test \
+  --model "${MODEL}" \
+  --dtype "${DTYPE}" \
+  --quantization "${QUANTIZATION}" \
+  --limit "${LIMIT}" \
+  --output-dir "eval/outputs/swebench/multilingual/${RUN_NAME}" \
+  --no-resume 2>&1 | tee "eval/logs/swebench/multilingual/${RUN_NAME}.log"
+```
+
+正式完整测试：删除 `--limit "${LIMIT}"`。
+
+主要输出：
+
+```text
+eval/outputs/swebench/<verified|multilingual>/<run_name>/predictions.jsonl
+eval/outputs/swebench/<verified|multilingual>/<run_name>/summary.json
+eval/outputs/swebench/<verified|multilingual>/<run_name>/results.jsonl
+eval/outputs/swebench/<verified|multilingual>/<run_name>/candidates/*.patch
+eval/outputs/swebench/<verified|multilingual>/<run_name>/prompts/*.txt
+```
+
+其中 `predictions.jsonl` 是 SWE-bench 官方 harness 需要的格式：
+
+```json
+{"instance_id": "...", "model_name_or_path": "<run_name>", "model_patch": "diff ..."}
+```
+
+### 8.3 配置 SWE-bench 官方 harness
+
+官方仓库建议放在：
+
+```bash
+../SWE-bench
+```
+
+你已经 clone 后，建议先安装一次官方包依赖：
+
+```bash
+uv pip install --no-build-isolation -e ../SWE-bench
+```
+
+SWE-bench 官方评测会调用 Docker，为每个 issue 构建/运行隔离环境。首次运行会很慢，也会占用较多 Docker 镜像空间。
+
+### 8.4 对一个 predictions 文件跑官方评测
+
+以 Verified 为例：
+
+```bash
+mkdir -p eval/logs/swebench/verified
+
+DATASET_NAME="SWE-bench/SWE-bench_Verified" \
+DATASET_SPLIT="test" \
+PREDICTIONS_PATH="eval/outputs/swebench/verified/${RUN_NAME}/predictions.jsonl" \
+RUN_ID="${RUN_NAME}_swebench_verified" \
+REPORT_DIR="eval/outputs/swebench_official_results/manual/verified/${RUN_NAME}" \
+bash eval/utils/run_swebench_official_eval.sh \
+  2>&1 | tee "eval/logs/swebench/verified/${RUN_NAME}.official.log"
+```
+
+Multilingual 只需要改数据集和输出目录：
+
+```bash
+mkdir -p eval/logs/swebench/multilingual
+
+DATASET_NAME="SWE-bench/SWE-bench_Multilingual" \
+DATASET_SPLIT="test" \
+PREDICTIONS_PATH="eval/outputs/swebench/multilingual/${RUN_NAME}/predictions.jsonl" \
+RUN_ID="${RUN_NAME}_swebench_multilingual" \
+REPORT_DIR="eval/outputs/swebench_official_results/manual/multilingual/${RUN_NAME}" \
+bash eval/utils/run_swebench_official_eval.sh \
+  2>&1 | tee "eval/logs/swebench/multilingual/${RUN_NAME}.official.log"
+```
+
+官方 harness 的逐实例日志仍在 `../SWE-bench/logs/run_evaluation/` 下；项目 wrapper 会把最终 summary 复制到 `REPORT_DIR/summary.json`，上面的 `*.official.log` 记录本次官方评测入口的完整 stdout/stderr。
+
+常用官方评测参数：
+
+```bash
+SWEBENCH_MAX_WORKERS=4
+SWEBENCH_TIMEOUT=1800
+SWEBENCH_CACHE_LEVEL=env
+SWEBENCH_CLEAN=false
+```
+
+## 9. 按模型 profile 批量复现
 
 本节可以使用项目脚本。批量脚本位置：
 
@@ -473,7 +659,7 @@ profile 含义：
 - `qwen25_coder_7b_instruct.sh`: `Qwen/Qwen2.5-Coder-7B-Instruct`
 - `qwen25_coder_14b_instruct.sh`: `Qwen/Qwen2.5-Coder-14B-Instruct`
 
-`qwen25_coder_7b_instruct.sh` 覆盖以下 9 个 run：
+`qwen25_coder_7b_instruct.sh` 覆盖以下 11 个 run：
 
 - fp32
 - fp16
@@ -484,10 +670,12 @@ profile 含义：
 - Qwen 官方 GPTQ Int4
 - self GPTQ Int4 Magicoder calibration
 - self GPTQ Int8 Magicoder calibration
+- self GPTQ Int4 C4 calibration
+- self GPTQ Int8 C4 calibration
 
 `qwen25_coder_7b.sh` 目前覆盖 fp32/fp16/bf16/bnb。`qwen25_coder_14b_instruct.sh` 目前覆盖 fp16/bf16/bnb/GPTQ 官方模型；14B 自量化路径需要量化完成后再加到 profile。
 
-### 8.1 单数据集 smoke
+### 9.1 单数据集 smoke
 
 ```bash
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/smoke_humaneval.sh
@@ -497,9 +685,11 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/smoke_mb
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/smoke_multipl_e.sh
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/smoke_mceval.sh
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/smoke_bigcodebench.sh
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/smoke_swebench_verified.sh
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/smoke_swebench_multilingual.sh
 ```
 
-### 8.2 单数据集正式测试
+### 9.2 单数据集正式测试
 
 ```bash
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_humaneval.sh
@@ -509,22 +699,33 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_mbpp
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_multipl_e.sh
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_mceval.sh
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_bigcodebench.sh
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_swebench_verified.sh
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_swebench_multilingual.sh
 ```
 
-### 8.3 全部 smoke 串行复现
+### 9.3 全部 smoke 串行复现
 
-包含 MultiPL-E 和 McEval 的 Docker 官方评测：
+包含 MultiPL-E、McEval 和 SWE-bench 的官方 Docker 评测：
 
 ```bash
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/smoke_all.sh
 ```
 
-### 8.4 全部正式串行复现
+### 9.4 全部正式串行复现
 
-包含 MultiPL-E 和 McEval 的 Docker 官方评测：
+包含 HumanEval、HumanEval+、MBPP、MBPP+、MultiPL-E、McEval 和 BigCodeBench。SWE-bench 当前在 `run_all.sh` 中临时禁用，建议单独调度：
 
 ```bash
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_all.sh
+```
+
+`run_all.sh` 会在每个子脚本前后打印时间戳和耗时；如果某一步失败，会打印 `FAIL <dataset> ... exit=<code>` 后退出。
+
+单独跑 SWE-bench：
+
+```bash
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_swebench_verified.sh
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh bash eval/batch/run_swebench_multilingual.sh
 ```
 
 切换到 14B，只需要换 profile：
@@ -541,7 +742,7 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_7b.sh bash eval/batch/smoke_all.sh
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b.sh bash eval/batch/run_all.sh
 ```
 
-### 8.5 常用批量复现环境变量
+### 9.5 常用批量复现环境变量
 
 切换 GPU：
 
@@ -566,7 +767,7 @@ CUDA_VISIBLE_DEVICES=2 \
 RESUME_SMOKE=1 \
 RUN_FILTER="*fp16" \
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
-  bash eval/batch/smoke_all.sh 2>&1 | tee qwen25_coder_7b_instruct.log
+  bash eval/batch/smoke_all.sh 2>&1 | tee eval/logs/batch/qwen25_coder_7b_instruct.log
 ```
 
 只跑某个 run，例如只跑 fp16：
@@ -605,12 +806,38 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
   bash eval/batch/smoke_mceval.sh
 ```
 
+只跑外部 official eval，不重新生成候选：
+
+```bash
+RUN_FILTER="__official_only__" \
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
+  bash eval/batch/run_multipl_e.sh
+
+RUN_FILTER="__official_only__" \
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
+  bash eval/batch/run_mceval.sh
+
+RUN_FILTER="__official_only__" \
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
+  bash eval/batch/run_swebench_verified.sh
+```
+
+`__official_only__` 会跳过 Python candidate generation，只使用已存在的 official input 或 predictions 文件。它适合网络中断后继续跑 Docker/official harness。
+
 MultiPL-E smoke 默认只跑 `humaneval-cpp`。自定义 configs：
 
 ```bash
 MULTIPL_E_DATASETS="humaneval-cpp humaneval-d" \
 MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
   bash eval/batch/smoke_multipl_e.sh
+```
+
+MultiPL-E 默认跳过当前通用官方镜像不支持的 `humaneval-adb`、`humaneval-dart` 和 `mbpp-adb`，候选生成和 official eval 都会跳过。如果你有兼容这些语言的镜像，可以显式关闭跳过：
+
+```bash
+MULTIPL_E_SKIP_UNSUPPORTED_DATASETS=0 \
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
+  bash eval/batch/run_multipl_e.sh
 ```
 
 McEval 默认只跑 `generation`。测试全部 subset：
@@ -648,11 +875,28 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
   bash eval/batch/smoke_mceval.sh
 ```
 
-## 9. 新增支持模型
+SWE-bench 批量脚本和 MultiPL-E/McEval 一样由 `RUN_OFFICIAL_EVAL` 控制官方评测。默认会在生成 `predictions.jsonl` 后调用官方 Docker harness；如果只想生成 predictions，设为 `0`。
+
+```bash
+RUN_OFFICIAL_EVAL=0 \
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
+  bash eval/batch/smoke_swebench_verified.sh
+```
+
+常用 SWE-bench 官方 harness 参数：
+
+```bash
+SWEBENCH_MAX_WORKERS=4
+SWEBENCH_TIMEOUT=1800
+SWEBENCH_CACHE_LEVEL=env
+SWEBENCH_CLEAN=false
+```
+
+## 10. 新增支持模型
 
 新增一个模型系列时，不需要复制 `eval/batch/`。只需要新增一个 profile 文件，然后复用现有批量脚本。
 
-### 9.1 新建 profile
+### 10.1 新建 profile
 
 在 `eval/profiles/` 下新建一个文件，例如：
 
@@ -694,7 +938,7 @@ RUN_SPECS=(
 - GPTQ 官方模型建议用 `dtype=auto`、`quantization=none`。
 - bnb int8/nf4 建议仍用 `dtype=fp16`，因为 bitsandbytes 的 int8/NF4 通常用 fp16/bf16 作为计算 dtype，而不是权重存储 dtype。
 
-### 9.2 跑 smoke 检查
+### 10.2 跑 smoke 检查
 
 先跑一个最小 smoke：
 
@@ -718,7 +962,7 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_14b.sh \
   bash eval/batch/smoke_all.sh
 ```
 
-### 9.3 正式复现
+### 10.3 正式复现
 
 ```bash
 MODEL_PROFILE=eval/profiles/qwen25_coder_14b.sh \
@@ -732,13 +976,13 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_14b.sh \
   bash eval/batch/run_mbpp.sh
 ```
 
-### 9.4 非 instruct 模型注意事项
+### 10.4 非 instruct 模型注意事项
 
 当前 `HumanEval`、`HumanEval+`、`MBPP`、`MBPP+` 的 prompt 更接近 completion/code-generation 协议，base 和 instruct 模型都可以直接比较。
 
 `BigCodeBench-Instruct`、`McEval` 以及部分配置会使用 chat/instruct 风格字段。非 instruct 模型可以先跑 smoke，但如果结果明显异常，应为该数据集增加更适合 base 模型的 yaml 配置，而不是只改 profile。
 
-## 10. 结果读取位置
+## 11. 结果读取位置
 
 常规本地执行数据集：
 
@@ -755,17 +999,54 @@ eval/outputs/bigcodebench/instruct/<run_name>/summary.json
 eval/outputs/bigcodebench/instruct/<run_name>/samples.jsonl
 ```
 
+SWE-bench：
+
+```text
+eval/outputs/swebench/verified/<run_name>/summary.json
+eval/outputs/swebench/verified/<run_name>/predictions.jsonl
+eval/outputs/swebench/multilingual/<run_name>/summary.json
+eval/outputs/swebench/multilingual/<run_name>/predictions.jsonl
+```
+
 MultiPL-E 官方 Docker 结果：
 
 ```text
-eval/outputs/multipl_e_official_results/
-eval/outputs/multipl_e_official_passk*.csv
-eval/outputs/multipl_e_official_summary*.csv
+eval/outputs/multipl_e/<dataset_name>/<run_name>/summary.json
+eval/outputs/multipl_e/<dataset_name>/<run_name>/results.jsonl
+eval/logs/multipl_e/<dataset_name>/<run_name>.log
+eval/logs/multipl_e/<dataset_name>/official_<profile>_<mode>.log
+eval/outputs/multipl_e_official_inputs/<profile>/<mode>/<dataset_name>/
+eval/outputs/multipl_e_official_results/<profile>/<mode>/<dataset_name>/<run_name>/
+eval/outputs/multipl_e_official_results/<profile>/<mode>/<dataset_name>/passk.csv
+eval/outputs/multipl_e_official_results/<profile>/<mode>/<dataset_name>/summary.csv
 ```
 
 McEval 官方 Docker 结果：
 
 ```text
-eval/outputs/mceval_official_results/
-eval/outputs/mceval_official_summary*.csv
+eval/outputs/mceval/<subset>/<run_name>/summary.json
+eval/outputs/mceval/<subset>/<run_name>/official_inputs/
+eval/logs/mceval/<subset>/<run_name>.log
+eval/logs/mceval/<subset>/official_<profile>_<mode>.log
+eval/outputs/mceval_official_results/<profile>/<mode>/<subset>/<run_name>/
+eval/outputs/mceval_official_results/<profile>/<mode>/<subset>/summary.csv
+eval/cache/mceval_official_tmp/
+```
+
+SWE-bench 官方 harness 结果：
+
+```text
+eval/outputs/swebench/<verified|multilingual>/<run_name>/summary.json
+eval/outputs/swebench/<verified|multilingual>/<run_name>/predictions.jsonl
+eval/logs/swebench/<verified|multilingual>/<run_name>.log
+eval/logs/swebench/<verified|multilingual>/<run_name>.official.log
+eval/outputs/swebench_official_results/<profile>/<mode>/<verified|multilingual>/<run_name>/summary.json
+eval/outputs/swebench_official_results/<profile>/<mode>/<verified|multilingual>/<run_name>/source_report.txt
+../SWE-bench/logs/run_evaluation/<run_id>/<model_name_or_path>/<instance_id>/run_instance.log
+```
+
+批量脚本外层总日志：
+
+```text
+eval/logs/batch/<profile_or_custom_name>.log
 ```

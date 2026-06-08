@@ -42,6 +42,15 @@ MCEVAL_CONTAINER_ENGINE="${MCEVAL_CONTAINER_ENGINE:-docker}"
 MCEVAL_CONTAINER_IMAGE="${MCEVAL_CONTAINER_IMAGE:-mceval-csq}"
 MULTIPLE_CONTAINER_ENGINE="${MULTIPLE_CONTAINER_ENGINE:-docker}"
 MULTIPLE_CONTAINER_IMAGE="${MULTIPLE_CONTAINER_IMAGE:-multipl-e-eval}"
+SWE_BENCH_REPO="${SWE_BENCH_REPO:-${CSQ_ROOT}/../SWE-bench}"
+SWEBENCH_MAX_WORKERS="${SWEBENCH_MAX_WORKERS:-4}"
+SWEBENCH_TIMEOUT="${SWEBENCH_TIMEOUT:-1800}"
+SWEBENCH_CACHE_LEVEL="${SWEBENCH_CACHE_LEVEL:-env}"
+SWEBENCH_CLEAN="${SWEBENCH_CLEAN:-false}"
+# ghcr.io/nuprl/multipl-e-evaluation:latest currently lacks eval_adb.py and eval_dart.py.
+# The full matrix contains humaneval-adb, mbpp-adb, and humaneval-dart, so skip them by default.
+MULTIPL_E_SKIP_UNSUPPORTED_DATASETS="${MULTIPL_E_SKIP_UNSUPPORTED_DATASETS:-${MULTIPL_E_SKIP_OFFICIAL_UNSUPPORTED:-1}}"
+MULTIPL_E_UNSUPPORTED_DATASETS="${MULTIPL_E_UNSUPPORTED_DATASETS:-${MULTIPL_E_OFFICIAL_UNSUPPORTED_DATASETS:-humaneval-adb humaneval-dart mbpp-adb}}"
 
 MULTIPL_E_DATASETS_FULL=(
   humaneval-adb
@@ -124,6 +133,10 @@ should_run_name() {
     return 0
   fi
   [[ "${run_name}" == ${RUN_FILTER} ]]
+}
+
+is_official_only() {
+  [[ "${RUN_FILTER}" == "__official_only__" ]]
 }
 
 set_resume_args() {
@@ -225,6 +238,69 @@ run_mceval_matrix() {
   fi
 }
 
+run_swebench_matrix() {
+  local mode="$1"
+  local label="$2"
+  local config="$3"
+  local dataset_key="$4"
+  local dataset_name="$5"
+  local dataset_split="${6:-test}"
+
+  run_basic_matrix \
+    "${mode}" \
+    "${label} prediction generation" \
+    "${EVAL_UTILS}/run_swebench.py" \
+    "${config}" \
+    "swebench/${dataset_key}" \
+    "swebench/${dataset_key}" \
+    --dataset-split "${dataset_split}"
+
+  if [[ "${RUN_OFFICIAL_EVAL}" == "1" ]]; then
+    run_swebench_official_eval "${mode}" "${dataset_key}" "${dataset_name}" "${dataset_split}"
+  fi
+}
+
+run_swebench_official_eval() {
+  local mode="$1"
+  local dataset_key="$2"
+  local dataset_name="$3"
+  local dataset_split="$4"
+  local run_spec base_run_name model dtype quantization run_name predictions_path run_id report_dir official_log_path
+
+  for run_spec in "${RUN_SPECS[@]}"; do
+    IFS="|" read -r base_run_name model dtype quantization <<< "${run_spec}"
+    run_name="$(run_name_for_mode "${mode}" "${base_run_name}")"
+    if ! is_official_only && ! should_run_name "${run_name}"; then
+      continue
+    fi
+
+    predictions_path="${CSQ_ROOT}/eval/outputs/swebench/${dataset_key}/${run_name}/predictions.jsonl"
+    if [[ ! -f "${predictions_path}" ]]; then
+      echo "Skipping SWE-bench official eval; predictions not found: ${predictions_path}" >&2
+      continue
+    fi
+
+    run_id="${PROFILE_NAME}_${mode}_${dataset_key}_${run_name}"
+    run_id="$(printf '%s' "${run_id}" | tr -c 'A-Za-z0-9_.-' '_')"
+    report_dir="${CSQ_ROOT}/eval/outputs/swebench_official_results/${PROFILE_NAME}/${mode}/${dataset_key}/${run_name}"
+    official_log_path="${CSQ_ROOT}/eval/logs/swebench/${dataset_key}/${run_name}.official.log"
+    mkdir -p "$(dirname "${official_log_path}")" "${report_dir}"
+
+    echo "===== ${PROFILE_NAME} / SWE-bench official evaluation: ${mode} / ${dataset_key} / ${run_name} ====="
+    SWE_BENCH_REPO="${SWE_BENCH_REPO}" \
+      DATASET_NAME="${dataset_name}" \
+      DATASET_SPLIT="${dataset_split}" \
+      PREDICTIONS_PATH="${predictions_path}" \
+      RUN_ID="${run_id}" \
+      REPORT_DIR="${report_dir}" \
+      SWEBENCH_MAX_WORKERS="${SWEBENCH_MAX_WORKERS}" \
+      SWEBENCH_TIMEOUT="${SWEBENCH_TIMEOUT}" \
+      SWEBENCH_CACHE_LEVEL="${SWEBENCH_CACHE_LEVEL}" \
+      SWEBENCH_CLEAN="${SWEBENCH_CLEAN}" \
+      bash "${EVAL_UTILS}/run_swebench_official_eval.sh" 2>&1 | tee "${official_log_path}"
+  done
+}
+
 run_mceval_official_eval() {
   local mode="$1"
   shift
@@ -233,24 +309,41 @@ run_mceval_official_eval() {
   run_regex="$(run_name_regex_for_mode "${mode}")"
 
   for subset in "${subsets[@]}"; do
+    local result_root summary_csv tmp_root official_log_path
+    result_root="${CSQ_ROOT}/eval/outputs/mceval_official_results/${PROFILE_NAME}/${mode}/${subset}"
+    summary_csv="${result_root}/summary.csv"
+    tmp_root="${CSQ_ROOT}/eval/cache/mceval_official_tmp/${PROFILE_NAME}/${mode}/${subset}"
+    official_log_path="${CSQ_ROOT}/eval/logs/mceval/${subset}/official_${PROFILE_NAME}_${mode}.log"
+    mkdir -p "$(dirname "${official_log_path}")" "${result_root}" "${tmp_root}"
+
     echo "===== ${PROFILE_NAME} / McEval official Docker evaluation: ${mode} / ${subset} ====="
     CONTAINER_ENGINE="${MCEVAL_CONTAINER_ENGINE}" \
       CONTAINER_IMAGE="${MCEVAL_CONTAINER_IMAGE}" \
       INPUT_ROOT="${CSQ_ROOT}/eval/outputs/mceval/${subset}" \
-      RESULT_ROOT="${CSQ_ROOT}/eval/outputs/mceval_official_results/${PROFILE_NAME}/${mode}/${subset}" \
-      SUMMARY_CSV="${CSQ_ROOT}/eval/outputs/mceval_official_summary_${PROFILE_NAME}_${mode}_${subset}.csv" \
+      RESULT_ROOT="${result_root}" \
+      SUMMARY_CSV="${summary_csv}" \
+      TMP_ROOT="${tmp_root}" \
       RUN_NAME_REGEX="${run_regex}" \
       CLEAN_OFFICIAL="${CLEAN_OFFICIAL:-1}" \
-      bash "${EVAL_UTILS}/run_mceval_official_eval.sh"
+      bash "${EVAL_UTILS}/run_mceval_official_eval.sh" 2>&1 | tee "${official_log_path}"
   done
 }
 
 run_multipl_e_matrix() {
   local mode="$1"
   local datasets=()
+  local runnable_datasets=()
   get_multipl_e_datasets "${mode}" datasets
 
   for dataset_name in "${datasets[@]}"; do
+    if should_skip_multipl_e_dataset "${dataset_name}"; then
+      echo "===== ${PROFILE_NAME} / MultiPL-E skipped dataset: ${mode} / ${dataset_name} ====="
+      echo "Skipping ${dataset_name}: current MultiPL-E evaluation setup does not support this subset by default."
+      echo "Set MULTIPL_E_SKIP_UNSUPPORTED_DATASETS=0 if you have a compatible evaluator image."
+      continue
+    fi
+
+    runnable_datasets+=("${dataset_name}")
     mkdir -p "eval/outputs/multipl_e/${dataset_name}" "eval/logs/multipl_e/${dataset_name}"
 
     for run_spec in "${RUN_SPECS[@]}"; do
@@ -281,8 +374,8 @@ run_multipl_e_matrix() {
     done
   done
 
-  if [[ "${RUN_OFFICIAL_EVAL}" == "1" ]]; then
-    run_multipl_e_official_eval "${mode}" "${datasets[@]}"
+  if [[ "${RUN_OFFICIAL_EVAL}" == "1" && "${#runnable_datasets[@]}" -gt 0 ]]; then
+    run_multipl_e_official_eval "${mode}" "${runnable_datasets[@]}"
   fi
 }
 
@@ -294,16 +387,44 @@ run_multipl_e_official_eval() {
   run_regex="$(run_name_regex_for_mode "${mode}")"
 
   for dataset_name in "${datasets[@]}"; do
+    if should_skip_multipl_e_dataset "${dataset_name}"; then
+      echo "===== ${PROFILE_NAME} / MultiPL-E official Docker evaluation: ${mode} / ${dataset_name} ====="
+      echo "Skipping ${dataset_name}: current MultiPL-E evaluation image does not support this subset by default."
+      echo "Set MULTIPL_E_SKIP_UNSUPPORTED_DATASETS=0 if you have a compatible evaluator image."
+      continue
+    fi
+
+    local result_root passk_csv summary_csv official_log_path
+    result_root="${CSQ_ROOT}/eval/outputs/multipl_e_official_results/${PROFILE_NAME}/${mode}/${dataset_name}"
+    passk_csv="${result_root}/passk.csv"
+    summary_csv="${result_root}/summary.csv"
+    official_log_path="${CSQ_ROOT}/eval/logs/multipl_e/${dataset_name}/official_${PROFILE_NAME}_${mode}.log"
+    mkdir -p "$(dirname "${official_log_path}")" "${result_root}"
+
     echo "===== ${PROFILE_NAME} / MultiPL-E official Docker evaluation: ${mode} / ${dataset_name} ====="
     CONTAINER_ENGINE="${MULTIPLE_CONTAINER_ENGINE}" \
       CONTAINER_IMAGE="${MULTIPLE_CONTAINER_IMAGE}" \
       EXPORT_INPUT_ROOT="${CSQ_ROOT}/eval/outputs/multipl_e/${dataset_name}" \
       INPUT_ROOT="${CSQ_ROOT}/eval/outputs/multipl_e_official_inputs/${PROFILE_NAME}/${mode}/${dataset_name}" \
-      RESULT_ROOT="${CSQ_ROOT}/eval/outputs/multipl_e_official_results/${PROFILE_NAME}/${mode}/${dataset_name}" \
-      PASSK_CSV="${CSQ_ROOT}/eval/outputs/multipl_e_official_passk_${PROFILE_NAME}_${mode}_${dataset_name}.csv" \
-      SUMMARY_CSV="${CSQ_ROOT}/eval/outputs/multipl_e_official_summary_${PROFILE_NAME}_${mode}_${dataset_name}.csv" \
+      RESULT_ROOT="${result_root}" \
+      PASSK_CSV="${passk_csv}" \
+      SUMMARY_CSV="${summary_csv}" \
       RUN_NAME_REGEX="${run_regex}" \
       CLEAN_OFFICIAL="${CLEAN_OFFICIAL:-1}" \
-      bash "${EVAL_UTILS}/run_multipl_e_official_eval.sh"
+      bash "${EVAL_UTILS}/run_multipl_e_official_eval.sh" 2>&1 | tee "${official_log_path}"
   done
+}
+
+should_skip_multipl_e_dataset() {
+  local dataset_name="$1"
+  local unsupported
+  if [[ "${MULTIPL_E_SKIP_UNSUPPORTED_DATASETS}" != "1" ]]; then
+    return 1
+  fi
+  for unsupported in ${MULTIPL_E_UNSUPPORTED_DATASETS}; do
+    if [[ "${dataset_name}" == "${unsupported}" ]]; then
+      return 0
+    fi
+  done
+  return 1
 }

@@ -1,0 +1,64 @@
+run:
+  name: qwen25-coder-7b-instruct-fp16
+  output_dir: eval/outputs/swebench/multilingual/qwen25-coder-7b-instruct-fp16
+  seed: 0
+  limit: null
+  resume: true
+  prediction_model_name: run_name
+
+dataset:
+  # Generated once with:
+  # python -m swebench.inference.make_datasets.create_text_dataset \
+  #   --dataset_name_or_path SWE-bench/SWE-bench_Multilingual \
+  #   --splits test \
+  #   --output_dir eval/cache/swebench_text_datasets \
+  #   --prompt_style style-3 \
+  #   --file_source oracle
+  path: eval/cache/swebench_text_datasets/SWE-bench__SWE-bench_Multilingual__style-3__fs-oracle
+  split: test
+  load_from_disk: true
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-7B-Instruct
+  dtype: fp16
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+  # Supported values:
+  #   none
+  #   bnb_int8
+  #   bnb_nf4
+  bnb_4bit_compute_dtype: bf16
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_quant_type: nf4
+  llm_int8_threshold: 6.0
+
+generation:
+  max_new_tokens: 4096
+  do_sample: false
+  temperature: 0.0
+  top_p: 1.0
+  repetition_penalty: 1.0
+  stop_strings:
+    - "<|endoftext|>"
+    - "<|endofmask|>"
+    - "</s>"
+
+prompt:
+  protocol: swebench_official_style3_oracle_text
+  use_chat_template: true
+  max_input_tokens: 28672
+  system: ""
+
+context:
+  source: prebuilt_text
+
+postprocess:
+  # Generic, model-agnostic normalization only.
+  # Do not repair file paths, hunk ranges, headers, or patch content.
+  strip_markdown_fence: true
+  extract_minimal_patch: false
+  require_unified_diff: true
+  stop_markers: []
