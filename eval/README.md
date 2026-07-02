@@ -895,6 +895,31 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
 
 `__official_only__` 会跳过 Python candidate generation，只使用已存在的 official input 或 predictions 文件。它适合网络中断后继续跑 Docker/official harness。
 
+默认情况下，MultiPL-E 和 McEval 的 official eval 会跳过已经完成的结果：
+
+- MultiPL-E 会检查 `passk.csv` 是否已经包含当前 profile 中所有需要的 `run_name`。
+- McEval 会检查 `summary.csv` 中是否已经包含当前 run 的有效结果。
+- Python candidate runner 如果发现当前 run 已经覆盖全部 task，会直接输出 summary，不再重新加载模型。
+
+如果要强制重新执行 official eval，但不主动清理旧目录：
+
+```bash
+SKIP_EXISTING_OFFICIAL_EVAL=0 \
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
+  bash eval/batch/run_mceval.sh
+```
+
+如果怀疑旧 official 结果被旧脚本、旧环境或中断污染，建议清理后重评：
+
+```bash
+CLEAN_OFFICIAL=1 \
+SKIP_EXISTING_OFFICIAL_EVAL=0 \
+MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
+  bash eval/batch/run_mceval.sh
+```
+
+一句话：断点续跑用默认值；确认要覆盖旧 official 结果时再使用 `CLEAN_OFFICIAL=1`。
+
 MultiPL-E smoke 默认只跑 `humaneval-cpp`。自定义 configs：
 
 ```bash
