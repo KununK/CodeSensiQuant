@@ -16,7 +16,9 @@ import torch
 import yaml
 from datasets import load_dataset
 from tqdm import tqdm
-from transformers import AutoModelForCausalLM, AutoTokenizer, StoppingCriteria, StoppingCriteriaList
+from transformers import StoppingCriteria, StoppingCriteriaList
+
+from model_loading import load_model_and_tokenizer_from_config
 
 
 QUANTIZATION_TYPES = {"none", "bnb_int8", "bnb_nf4"}
@@ -355,31 +357,7 @@ def build_quantization_config(cfg: dict[str, Any]) -> Any | None:
 
 
 def load_model_and_tokenizer(cfg: dict[str, Any]) -> tuple[Any, Any]:
-    model_cfg = cfg["model"]
-    model_name = model_cfg["name_or_path"]
-
-    tokenizer = AutoTokenizer.from_pretrained(
-        model_name,
-        trust_remote_code=model_cfg.get("trust_remote_code", False),
-    )
-    if tokenizer.pad_token_id is None:
-        tokenizer.pad_token = tokenizer.eos_token
-
-    model_kwargs: dict[str, Any] = {
-        "dtype": DTYPES[model_cfg.get("dtype", "auto")],
-        "device_map": model_cfg.get("device_map", "auto"),
-        "trust_remote_code": model_cfg.get("trust_remote_code", False),
-        "low_cpu_mem_usage": True,
-    }
-    quantization_config = build_quantization_config(cfg)
-    if quantization_config is not None:
-        model_kwargs["quantization_config"] = quantization_config
-
-    with torch.no_grad():
-        model = AutoModelForCausalLM.from_pretrained(model_name, **model_kwargs)
-    model.requires_grad_(False)
-    model.eval()
-    return model, tokenizer
+    return load_model_and_tokenizer_from_config(cfg, DTYPES, build_quantization_config)
 
 
 def input_device(model: Any) -> torch.device:

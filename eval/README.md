@@ -1027,6 +1027,44 @@ RUN_SPECS=(
 - `dtype`: `fp32`、`fp16`、`bf16` 或 `auto`。
 - `quantization`: `none`、`bnb_int8` 或 `bnb_nf4`。
 
+`model` 也支持 `mixed-gptq:` 描述，用于 GPTQ 逐层替换敏感性分析。格式如下：
+
+```text
+mixed-gptq:base=<base_dir>;donor=<donor_dir>;tokenizer=<tokenizer_dir>;backend=triton;layers=<layer_list>
+```
+
+`base` 是主要加载的 checkpoint，`donor` 提供要替换进去的 Transformer block。这个机制既可以做 `int2 -> int4` 恢复实验，也可以做 `int4 -> int2` 降级实验。
+
+`int2 -> int4` 示例：
+
+```bash
+RUN_SPECS=(
+  "qwen25-coder-7b-instruct-gptq-int2-magicoder-restore-l00-int4|mixed-gptq:base=quant/outputs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int2-magicoder;donor=quant/outputs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int4-magicoder;tokenizer=quant/outputs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int2-magicoder;backend=triton;layers=0|auto|none"
+)
+```
+
+`int4 -> int2` 示例：
+
+```bash
+RUN_SPECS=(
+  "qwen25-coder-14b-instruct-gptq-int4-magicoder-degrade-l00-int2|mixed-gptq:base=quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int4-magicoder;donor=quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-magicoder;tokenizer=quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int4-magicoder;backend=triton;layers=0|auto|none"
+)
+```
+
+注意：
+
+- `mixed-gptq:` 不生成新的 checkpoint；它在评测加载时先加载 base，再把指定 Transformer block 替换为 donor 的 block。
+- `quantization` 必须是 `none`，因为 base/donor 本身已经是 GPTQ checkpoint。
+- `layers` 支持 `0`、`0,3,7`、`0-7` 这类格式。
+- `backend` 默认建议使用 `triton`，并且 base/donor 必须使用同一个 backend，避免 Exllama/Triton 等不同 GPTQ CUDA kernel 混用。
+- 逐层 profile 可以用 `quant/make_gptq_layer_restore_profile.py` 生成；当前仓库已提供 `eval/profiles/sensitivity/*restore_int4_by_layer.sh` 和 `eval/profiles/sensitivity/*degrade_int2_by_layer.sh`。
+
+实验解释：
+
+- `int4 -> int2`: 某层替换成 Int2 后掉分越明显，说明该层越敏感，越应该保留 Int4。
+- `int2 -> int4`: 某层恢复成 Int4 后涨分越明显，说明该层对修复 Int2 退化越有帮助。
+- 单层结果用于排序，不是最终混合精度方案。后续应继续生成 top-k、连续窗口和分段 profile，再用 HumanEval/MBPP/plus 数据集验证。
+
 命名建议：
 
 - 如果 Hugging Face 模型名是 `Qwen/Qwen2.5-Coder-7B`，profile 就用 `qwen25_coder_7b.sh`，run name 用 `qwen25-coder-7b-fp16`，不要额外加 `base`。
