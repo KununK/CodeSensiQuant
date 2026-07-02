@@ -311,7 +311,7 @@ export MULTIPLE_REPO="$(pwd)/../MultiPL-E"
 export MULTIPLE_IMAGE="multipl-e-eval"
 ```
 
-注意：当前通用 MultiPL-E 官方评测镜像不一定支持 Ada / Dart 子集。项目 batch 脚本默认跳过 `humaneval-adb`、`humaneval-dart` 和 `mbpp-adb` 的候选生成与 official Docker eval，避免出现 `ModuleNotFoundError: No module named 'eval_adb'` 或 `ModuleNotFoundError: No module named 'eval_dart'`。official summary/CSV 中不会包含这些子集。只有在你准备了兼容这些语言的评测镜像后，才建议设置：
+注意：当前通用 MultiPL-E 官方评测镜像不一定支持 Ada / Dart 子集；Clojure 子集在默认 `--network none`、非 root 容器运行方式下也会因为 Maven/Clojure 依赖缓存不可用而全部失败。项目 batch 脚本默认跳过 `humaneval-adb`、`humaneval-dart`、`humaneval-clj`、`mbpp-adb` 和 `mbpp-clj` 的候选生成与 official Docker eval。official summary/CSV 中不会包含这些子集。只有在你准备了兼容这些语言并预热依赖缓存的评测镜像后，才建议设置：
 
 ```bash
 MULTIPL_E_SKIP_UNSUPPORTED_DATASETS=0
@@ -438,7 +438,7 @@ docker pull multilingualnlp/mceval
 本项目的修复方式：
 
 - `eval/utils/Dockerfile.mceval` 基于官方镜像安装 `python3-bs4`。
-- `eval/utils/mceval_eval_wrapper.py` 在运行官方 `eval_all.py` 前补上旧 Python 兼容逻辑。
+- `eval/utils/mceval_eval_wrapper.py` 在运行官方 `eval_all.py` 前补上旧 Python 兼容逻辑、UTF-8 文本读取、Erlang `module` 字段兼容，以及缺运行时语言过滤。
 
 构建修复镜像：
 
@@ -465,6 +465,24 @@ eval/cache/mceval_official_tmp/
 ```
 
 这样可以避免官方仓库中历史 Docker 临时文件属于 `nobody:nogroup` 后导致后续评测权限错误。
+
+注意：当前 `mceval-csq` 镜像并不包含所有 McEval 语言运行时。官方评测 wrapper 默认会在容器内检测缺失运行时，并跳过对应语言输入文件，使这些语言不进入分母。跳过清单写入每个 run 的：
+
+```text
+eval/outputs/mceval_official_results/<profile>/<mode>/<subset>/<run_name>/skipped_languages.json
+```
+
+如果要关闭自动跳过，设：
+
+```bash
+MCEVAL_SKIP_MISSING_RUNTIME_LANGS=0
+```
+
+如果要手动指定额外跳过语言，设：
+
+```bash
+MCEVAL_SKIP_LANGS="Go Swift Haskell"
+```
 
 ### 7.2 生成 McEval 候选
 
@@ -507,13 +525,17 @@ mkdir -p "${MCEVAL_TMP_ROOT}"
 
 docker run \
   --rm \
-  --user "$(id -u):$(id -g)" \
+  --user "0:0" \
   --network none \
+  -e LANG=C.UTF-8 \
+  -e LC_ALL=C.UTF-8 \
+  -e PYTHONIOENCODING=utf-8 \
+  -e MCEVAL_SKIP_MISSING_RUNTIME_LANGS=1 \
   -v "${MCEVAL_REPO}:/workspace/MMCodeEval:rw" \
   -v "${PWD}/${MCEVAL_TMP_ROOT}:/workspace/MMCodeEval/eval/tmp:rw" \
   -v "${PWD}:/workspace/CodeSensiQuant:rw" \
   "${MCEVAL_IMAGE}" \
-  bash -lc "cd /workspace/MMCodeEval/eval && mkdir -p tmp && python3 -u /workspace/CodeSensiQuant/eval/utils/mceval_eval_wrapper.py --result_path '/workspace/CodeSensiQuant/eval/outputs/mceval/${MCEVAL_SUBSET}/${RUN_NAME}/official_inputs' --save_path '/workspace/CodeSensiQuant/${MCEVAL_RESULT_ROOT}'"
+  bash -lc "cd /workspace/MMCodeEval/eval && mkdir -p tmp && python3 -u /workspace/CodeSensiQuant/eval/utils/mceval_eval_wrapper.py --result_path '/workspace/CodeSensiQuant/eval/outputs/mceval/${MCEVAL_SUBSET}/${RUN_NAME}/official_inputs' --save_path '/workspace/CodeSensiQuant/${MCEVAL_RESULT_ROOT}'; status=\$?; chown -R $(id -u):$(id -g) '/workspace/CodeSensiQuant/${MCEVAL_RESULT_ROOT}' /workspace/MMCodeEval/eval/tmp || true; exit \$status"
 ```
 
 `mesg: ttyname failed` 是 Docker 非交互终端噪声，可以忽略。
@@ -881,7 +903,7 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_7b_instruct.sh \
   bash eval/batch/smoke_multipl_e.sh
 ```
 
-MultiPL-E 默认跳过当前通用官方镜像不支持的 `humaneval-adb`、`humaneval-dart` 和 `mbpp-adb`，候选生成和 official eval 都会跳过。如果你有兼容这些语言的镜像，可以显式关闭跳过：
+MultiPL-E 默认跳过当前通用官方镜像/默认容器环境不可靠的 `humaneval-adb`、`humaneval-dart`、`humaneval-clj`、`mbpp-adb` 和 `mbpp-clj`，候选生成和 official eval 都会跳过。如果你有兼容这些语言并预热依赖缓存的镜像，可以显式关闭跳过：
 
 ```bash
 MULTIPL_E_SKIP_UNSUPPORTED_DATASETS=0 \

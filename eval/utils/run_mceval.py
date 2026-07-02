@@ -335,6 +335,10 @@ def format_official_generation(task: dict[str, Any], generation: str) -> str:
 
 def official_row(task: dict[str, Any], generation: str) -> dict[str, Any]:
     row = dict(task)
+    language = language_from_task_id(str(task["task_id"]))
+    if language == "Erlang" and not row.get("module"):
+        match = re.search(r"-module\(\s*([^)]+?)\s*\)\.", str(row.get("prompt", "")))
+        row["module"] = match.group(1).strip().strip("'\"") if match else str(row.get("entry_point", "candidate"))
     row["raw_generation"] = [format_official_generation(task, generation)]
     return row
 
@@ -407,6 +411,11 @@ def main() -> None:
     )
     completed_task_ids = {row["task_id"] for row in existing_rows if row.get("task_id")}
     all_rows = list(existing_rows)
+
+    if cfg["run"].get("resume", True) and len(completed_task_ids) >= len(valid_task_ids):
+        write_summary(paths["summary"], all_rows, cfg, len(dataset))
+        print(paths["summary"].read_text(encoding="utf-8"))
+        return
 
     model, tokenizer = load_model_and_tokenizer(cfg)
 

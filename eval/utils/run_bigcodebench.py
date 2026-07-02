@@ -389,6 +389,14 @@ def compile_status(source: str) -> tuple[bool, str]:
     return True, ""
 
 
+def subprocess_output_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
 def build_check_program(task: dict[str, Any], source: str) -> str:
     return (
         "import unittest\n\n"
@@ -434,17 +442,20 @@ def run_tests(task: dict[str, Any], source: str, cfg: dict[str, Any]) -> dict[st
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
+            stdout = subprocess_output_text(exc.stdout)
+            stderr = subprocess_output_text(exc.stderr)
             return {
                 "passed": False,
                 "compile_passed": True,
                 "status": "timeout",
                 "returncode": None,
-                "stdout": (exc.stdout or "")[-stdout_chars:],
-                "stderr": (exc.stderr or "")[-stderr_chars:],
+                "stdout": stdout[-stdout_chars:],
+                "stderr": stderr[-stderr_chars:],
                 "test_seconds": timeout_seconds,
             }
 
-    stderr = completed.stderr or ""
+    stdout = subprocess_output_text(completed.stdout)
+    stderr = subprocess_output_text(completed.stderr)
     status = "pass"
     compile_passed = True
     if completed.returncode != 0:
@@ -462,7 +473,7 @@ def run_tests(task: dict[str, Any], source: str, cfg: dict[str, Any]) -> dict[st
         "compile_passed": compile_passed,
         "status": status,
         "returncode": completed.returncode,
-        "stdout": (completed.stdout or "")[-stdout_chars:],
+        "stdout": stdout[-stdout_chars:],
         "stderr": stderr[-stderr_chars:],
         "test_seconds": time.perf_counter() - started,
     }
@@ -535,6 +546,11 @@ def main() -> None:
     )
     completed_task_ids = {row["task_id"] for row in existing_rows if row.get("task_id")}
     all_rows = list(existing_rows)
+
+    if cfg["run"].get("resume", True) and len(completed_task_ids) >= len(valid_task_ids):
+        write_summary(paths["summary"], all_rows, cfg, len(tasks))
+        print(paths["summary"].read_text(encoding="utf-8"))
+        return
 
     model, tokenizer = load_model_and_tokenizer(cfg)
 

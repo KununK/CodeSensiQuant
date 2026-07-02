@@ -27,12 +27,22 @@ CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
   --bits 4 \
   --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int4-magicoder.log
 
-CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
+CUDA_VISIBLE_DEVICES=4 python quant/run_gptq_quantize.py \
   --config quant/gptq_qwen25_coder_7b_instruct_magicoder.yaml \
   --bits 2 \
   --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int2-magicoder.log
 
-CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
+CUDA_VISIBLE_DEVICES=7 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_14b_instruct_magicoder.yaml \
+  --bits 8 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int8-magicoder.log
+
+CUDA_VISIBLE_DEVICES=6 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_14b_instruct_magicoder.yaml \
+  --bits 4 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int4-magicoder.log
+
+CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
   --config quant/gptq_qwen25_coder_14b_instruct_magicoder.yaml \
   --bits 2 \
   --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-magicoder.log
@@ -64,12 +74,22 @@ CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
   --bits 4 \
   --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int4-c4.log
 
-CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
+CUDA_VISIBLE_DEVICES=4 python quant/run_gptq_quantize.py \
   --config quant/gptq_qwen25_coder_7b_instruct_c4.yaml \
   --bits 2 \
   --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-7b-instruct-gptq-int2-c4.log
 
-CUDA_VISIBLE_DEVICES=1 python quant/run_gptq_quantize.py \
+CUDA_VISIBLE_DEVICES=6 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_14b_instruct_c4.yaml \
+  --bits 8 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int8-c4.log
+
+CUDA_VISIBLE_DEVICES=7 python quant/run_gptq_quantize.py \
+  --config quant/gptq_qwen25_coder_14b_instruct_c4.yaml \
+  --bits 4 \
+  --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int4-c4.log
+
+CUDA_VISIBLE_DEVICES=0 python quant/run_gptq_quantize.py \
   --config quant/gptq_qwen25_coder_14b_instruct_c4.yaml \
   --bits 2 \
   --overwrite 2>&1 | tee quant/logs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-c4.log

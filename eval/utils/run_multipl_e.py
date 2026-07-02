@@ -651,6 +651,11 @@ def main() -> None:
     completed_task_ids = {row["task_id"] for row in existing_rows if row.get("task_id")}
     all_rows = list(existing_rows)
 
+    if cfg["run"].get("resume", True) and len(completed_task_ids) >= len(valid_task_ids):
+        write_summary(paths["summary"], all_rows, cfg, len(dataset))
+        print(paths["summary"].read_text(encoding="utf-8"))
+        return
+
     model, tokenizer = load_model_and_tokenizer(cfg)
 
     for task in tqdm(dataset, desc=f"MultiPL-E/{cfg['dataset'].get('name')}"):

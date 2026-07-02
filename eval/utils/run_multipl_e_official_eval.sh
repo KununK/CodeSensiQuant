@@ -43,24 +43,53 @@ ensure_under_csq_root() {
 ensure_under_csq_root "INPUT_ROOT" "${INPUT_ROOT}"
 ensure_under_csq_root "RESULT_ROOT" "${RESULT_ROOT}"
 
-if [[ "${CLEAN_OFFICIAL}" == "1" ]]; then
+FILTERED_INPUT_ROOT=""
+EVAL_INPUT_ROOT="${INPUT_ROOT}"
+if [[ -n "${RUN_NAME_GLOB}" || -n "${RUN_NAME_REGEX}" ]]; then
+  FILTERED_INPUT_ROOT="${INPUT_ROOT}.filtered"
+  ensure_under_csq_root "Filtered input root" "${FILTERED_INPUT_ROOT}"
+  EVAL_INPUT_ROOT="${FILTERED_INPUT_ROOT}"
+fi
+
+if [[ "${CLEAN_OFFICIAL}" == "1" && -z "${FILTERED_INPUT_ROOT}" ]]; then
   rm -rf "${INPUT_ROOT}" "${RESULT_ROOT}"
 fi
-
-export_args=(
-  --input-root "${EXPORT_INPUT_ROOT}"
-  --output-root "${INPUT_ROOT}"
-  --overwrite
-)
-if [[ -n "${RUN_NAME_GLOB}" ]]; then
-  export_args+=(--run-name-glob "${RUN_NAME_GLOB}")
-fi
-if [[ -n "${RUN_NAME_REGEX}" ]]; then
-  export_args+=(--run-name-regex "${RUN_NAME_REGEX}")
+if [[ -n "${FILTERED_INPUT_ROOT}" ]]; then
+  rm -rf "${FILTERED_INPUT_ROOT}"
 fi
 
+build_export_args() {
+  local output_root="$1"
+  EXPORT_ARGS=(
+    --input-root "${EXPORT_INPUT_ROOT}"
+    --output-root "${output_root}"
+    --overwrite
+  )
+  if [[ -n "${RUN_NAME_GLOB}" ]]; then
+    EXPORT_ARGS+=(--run-name-glob "${RUN_NAME_GLOB}")
+  fi
+  if [[ -n "${RUN_NAME_REGEX}" ]]; then
+    EXPORT_ARGS+=(--run-name-regex "${RUN_NAME_REGEX}")
+  fi
+}
+
+build_export_args "${INPUT_ROOT}"
 python eval/utils/export_multipl_e_official.py \
-  "${export_args[@]}"
+  "${EXPORT_ARGS[@]}"
+
+if [[ -n "${FILTERED_INPUT_ROOT}" ]]; then
+  build_export_args "${FILTERED_INPUT_ROOT}"
+  python eval/utils/export_multipl_e_official.py \
+    "${EXPORT_ARGS[@]}"
+fi
+
+if [[ "${CLEAN_OFFICIAL}" == "1" && -n "${FILTERED_INPUT_ROOT}" ]]; then
+  mapfile -t FILTERED_RUN_DIRS < <(find "${EVAL_INPUT_ROOT}" -mindepth 2 -maxdepth 2 -type d | sort)
+  for input_run_dir in "${FILTERED_RUN_DIRS[@]}"; do
+    rel="${input_run_dir#${EVAL_INPUT_ROOT}/}"
+    rm -rf "${RESULT_ROOT}/${rel}"
+  done
+fi
 
 mkdir -p "${RESULT_ROOT}" "$(dirname "${PASSK_CSV}")" "$(dirname "${SUMMARY_CSV}")"
 
@@ -68,7 +97,14 @@ mkdir -p "${RESULT_ROOT}" "$(dirname "${PASSK_CSV}")" "$(dirname "${SUMMARY_CSV}
   --rm \
   --user "${CONTAINER_USER}" \
   --network none \
-  -v "${INPUT_ROOT}:/inputs:ro" \
+  -e HOME=/tmp \
+  -e XDG_CACHE_HOME=/tmp/.cache \
+  -e GOCACHE=/tmp/.cache/go-build \
+  -e CLJ_CONFIG=/tmp/.clojure \
+  -e CLJ_CACHE=/tmp/.clojure-cache \
+  -e CLANG_MODULE_CACHE_PATH=/tmp/clang-module-cache \
+  -e SWIFT_MODULE_CACHE_PATH=/tmp/swift-module-cache \
+  -v "${EVAL_INPUT_ROOT}:/inputs:ro" \
   -v "${RESULT_ROOT}:/outputs:rw" \
   "${CONTAINER_IMAGE}" --dir /inputs --output-dir /outputs --recursive
 

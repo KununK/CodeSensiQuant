@@ -37,6 +37,7 @@ RESUME_SMOKE="${RESUME_SMOKE:-0}"
 SMOKE_LIMIT="${SMOKE_LIMIT:-5}"
 RUN_FILTER="${RUN_FILTER:-}"
 RUN_OFFICIAL_EVAL="${RUN_OFFICIAL_EVAL:-1}"
+SKIP_EXISTING_OFFICIAL_EVAL="${SKIP_EXISTING_OFFICIAL_EVAL:-1}"
 
 MCEVAL_CONTAINER_ENGINE="${MCEVAL_CONTAINER_ENGINE:-docker}"
 MCEVAL_CONTAINER_IMAGE="${MCEVAL_CONTAINER_IMAGE:-mceval-csq}"
@@ -48,9 +49,10 @@ SWEBENCH_TIMEOUT="${SWEBENCH_TIMEOUT:-1800}"
 SWEBENCH_CACHE_LEVEL="${SWEBENCH_CACHE_LEVEL:-env}"
 SWEBENCH_CLEAN="${SWEBENCH_CLEAN:-false}"
 # ghcr.io/nuprl/multipl-e-evaluation:latest currently lacks eval_adb.py and eval_dart.py.
-# The full matrix contains humaneval-adb, mbpp-adb, and humaneval-dart, so skip them by default.
+# Clojure evaluation also requires Maven/Clojure deps that are not available under
+# the default network-isolated non-root runner, so skip clj by default as well.
 MULTIPL_E_SKIP_UNSUPPORTED_DATASETS="${MULTIPL_E_SKIP_UNSUPPORTED_DATASETS:-${MULTIPL_E_SKIP_OFFICIAL_UNSUPPORTED:-1}}"
-MULTIPL_E_UNSUPPORTED_DATASETS="${MULTIPL_E_UNSUPPORTED_DATASETS:-${MULTIPL_E_OFFICIAL_UNSUPPORTED_DATASETS:-humaneval-adb humaneval-dart mbpp-adb}}"
+MULTIPL_E_UNSUPPORTED_DATASETS="${MULTIPL_E_UNSUPPORTED_DATASETS:-${MULTIPL_E_OFFICIAL_UNSUPPORTED_DATASETS:-humaneval-adb humaneval-dart humaneval-clj mbpp-adb mbpp-clj}}"
 
 MULTIPL_E_DATASETS_FULL=(
   humaneval-adb
@@ -324,7 +326,7 @@ run_mceval_official_eval() {
       SUMMARY_CSV="${summary_csv}" \
       TMP_ROOT="${tmp_root}" \
       RUN_NAME_REGEX="${run_regex}" \
-      CLEAN_OFFICIAL="${CLEAN_OFFICIAL:-1}" \
+      CLEAN_OFFICIAL="${CLEAN_OFFICIAL:-0}" \
       bash "${EVAL_UTILS}/run_mceval_official_eval.sh" 2>&1 | tee "${official_log_path}"
   done
 }
@@ -401,6 +403,14 @@ run_multipl_e_official_eval() {
     official_log_path="${CSQ_ROOT}/eval/logs/multipl_e/${dataset_name}/official_${PROFILE_NAME}_${mode}.log"
     mkdir -p "$(dirname "${official_log_path}")" "${result_root}"
 
+    if [[ "${SKIP_EXISTING_OFFICIAL_EVAL}" == "1" && "${FORCE_RERUN}" != "1" ]] \
+      && multipl_e_official_results_complete "${mode}" "${passk_csv}" "${summary_csv}"; then
+      echo "===== ${PROFILE_NAME} / MultiPL-E official Docker evaluation skipped: ${mode} / ${dataset_name} ====="
+      echo "Existing official results found: ${result_root}"
+      echo "Set FORCE_RERUN=1 or SKIP_EXISTING_OFFICIAL_EVAL=0 to rerun."
+      continue
+    fi
+
     echo "===== ${PROFILE_NAME} / MultiPL-E official Docker evaluation: ${mode} / ${dataset_name} ====="
     CONTAINER_ENGINE="${MULTIPLE_CONTAINER_ENGINE}" \
       CONTAINER_IMAGE="${MULTIPLE_CONTAINER_IMAGE}" \
@@ -413,6 +423,28 @@ run_multipl_e_official_eval() {
       CLEAN_OFFICIAL="${CLEAN_OFFICIAL:-1}" \
       bash "${EVAL_UTILS}/run_multipl_e_official_eval.sh" 2>&1 | tee "${official_log_path}"
   done
+}
+
+multipl_e_official_results_complete() {
+  local mode="$1"
+  local passk_csv="$2"
+  local summary_csv="$3"
+  local run_spec base_run_name run_name
+
+  [[ -s "${passk_csv}" && -s "${summary_csv}" ]] || return 1
+
+  for run_spec in "${RUN_SPECS[@]}"; do
+    IFS="|" read -r base_run_name _model _dtype _quantization <<< "${run_spec}"
+    run_name="$(run_name_for_mode "${mode}" "${base_run_name}")"
+    if ! is_official_only && ! should_run_name "${run_name}"; then
+      continue
+    fi
+    if ! awk -F, -v run_name="${run_name}" 'NR > 1 && $1 == run_name { found = 1 } END { exit !found }' "${passk_csv}"; then
+      return 1
+    fi
+  done
+
+  return 0
 }
 
 should_skip_multipl_e_dataset() {
