@@ -733,6 +733,48 @@ Known reproducibility notes:
   it gives a stable apples-to-apples accuracy evaluation path, but disk size and
   runtime memory are fp16-like.  Report effective BPW using the accounting above.
 
+## Baseline Status and Next Method Step
+
+The current Qwen2.5-Coder-14B-Instruct baseline summary is:
+
+```text
+/data/vlm/jlk/Quant/report/7_29/qwen25_coder_14b_instruct_quant_baselines_summary.md
+```
+
+The baseline phase is now considered complete enough for method development.
+The key observations are:
+
+- 4bit / roughly 5 BPW methods are near FP16: AWQ, GPTAQ, VPTQ, AQLM, and GPTQ
+  are all usable.
+- AQLM-2 and VPTQ-2 are the strongest usable low-bit baselines near 3.7 BPW.
+- Direct 1bit or weak 2bit methods collapse on code generation: AQLM-1,
+  VPTQ v8-k256, GPTQ-2, GPTAQ-2, and QuIP-2 are all far below FP16.
+- SpQR W3 is a strong 4.19 BPW reference point, but current evaluation uses a
+  dense dequantized checkpoint and formula BPW.
+
+The next quantization work should not add more baselines by default.  It should
+implement oracle mixed AQLM experiments:
+
+1. `AQLM 2bit base + selected modules restored from AQLM 4bit`.
+   Target BPW: around 4.1-4.3.  This is the main path for challenging SpQR W3
+   and AWQ W4 at lower memory.
+2. `AQLM 1bit base + selected modules restored from AQLM 2bit`.
+   This tests whether code-sensitive module allocation can recover from the
+   direct 1bit collapse.
+
+Start with layer-level restore for fast curves, then move to module-level
+restore:
+
+```text
+attention vs mlp
+q_proj/k_proj/v_proj/o_proj
+gate_proj/up_proj/down_proj
+```
+
+Only after the oracle curves show a useful BPW/accuracy tradeoff should we train
+the code-sensitive classifier.  Classifier labels should be derived from
+`gain / extra_bpw_cost`, not assigned manually.
+
 ## Evaluation Commands
 
 Run all currently configured local Qwen2.5-Coder-14B baselines:
