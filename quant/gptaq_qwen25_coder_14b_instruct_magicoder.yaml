@@ -1,0 +1,83 @@
+run:
+  seed: 0
+  overwrite: false
+  log_samples: 3
+
+model:
+  name_or_path: Qwen/Qwen2.5-Coder-14B-Instruct
+  dtype: auto
+  device_map: auto
+  trust_remote_code: false
+  low_cpu_mem_usage: true
+  max_memory: null
+
+calibration:
+  # Code-oriented Magicoder calibration, aligned with the GPTQ 14B config.
+  source: hf_dataset
+
+  path: ise-uiuc/Magicoder-OSS-Instruct-75K-Instruction-Response
+  name: null
+  split: train
+
+  num_samples: 256
+  shuffle: true
+  filter: null
+
+  jsonl_path: null
+
+  use_chat_template: true
+  system_prompt: You are an expert Python programmer.
+  user_template: "{instruction}"
+  assistant_template: "{response}"
+
+  text_template: |-
+    {instruction}
+
+    {response}
+  text_columns: ["instruction", "response"]
+
+quantization_defaults:
+  group_size: 128
+  damp_percent: 0.01
+  desc_act: false
+  act_group_aware: true
+  sym: true
+  true_sequential: true
+  format: gptq
+
+  # GPTQModel native quantization controls. max_input_length is mapped to
+  # calibration_concat_size by quant/run_gptaq_quantize.py.
+  batch_size: 16
+  model_seqlen: 4096
+  max_input_length: 4096
+  calibration_concat_size: null
+  calibration_sort: desc
+  calibration_data_min_length: 10
+  calibration_concat_separator: null
+
+  # Keep these explicit so GPTAQ trials are reproducible.
+  backend: auto
+  static_groups: false
+  mse: 0.0
+  pack_dtype: int32
+  pack_impl: cpu
+  offload_to_disk: true
+  offload_to_disk_path: null
+  auto_forward_data_parallel: true
+  wait_for_submodule_finalizers: false
+
+gptaq:
+  alpha: 0.25
+  device: auto
+
+save:
+  base_output_dir: quant/outputs/gptaq
+  name_template: "{model_slug}-gptaq-int{bits}-magicoder-alpha025"
+  output_dir_template: "{base_output_dir}/{name}"
+  safe_serialization: true
+  max_shard_size: 4GB
+  move_to_cpu_before_save: false
+
+jobs:
+  - bits: 4
+  - bits: 2

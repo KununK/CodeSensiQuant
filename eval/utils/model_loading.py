@@ -9,10 +9,24 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 
 MIXED_GPTQ_PREFIX = "mixed-gptq:"
+VPTQ_PREFIX = "vptq:"
 
 
 def is_mixed_gptq_spec(model_name: str) -> bool:
     return model_name.startswith(MIXED_GPTQ_PREFIX)
+
+
+def is_vptq_spec(model_name: str) -> bool:
+    return model_name.startswith(VPTQ_PREFIX)
+
+
+def parse_vptq_spec(model_name: str) -> str:
+    if not is_vptq_spec(model_name):
+        raise ValueError(f"Not a VPTQ spec: {model_name}")
+    checkpoint = model_name[len(VPTQ_PREFIX) :].strip()
+    if not checkpoint:
+        raise ValueError("vptq spec must include a checkpoint path or repo ID")
+    return checkpoint
 
 
 def parse_layer_list(value: str) -> list[int]:
@@ -92,6 +106,22 @@ def _load_plain_model(model_name: str, model_kwargs: dict[str, Any]) -> Any:
         return AutoModelForCausalLM.from_pretrained(model_name, **model_kwargs)
 
 
+def _load_vptq_model(model_name: str, model_kwargs: dict[str, Any]) -> Any:
+    from vptq.layers.model_base import (
+        AutoModelForCausalLM as VPTQAutoModelForCausalLM,
+    )
+
+    kwargs = {
+        "device_map": model_kwargs.get("device_map", "auto"),
+        "trust_remote_code": model_kwargs.get("trust_remote_code", False),
+    }
+    dtype = model_kwargs.get("dtype", "auto")
+    if dtype != "auto":
+        kwargs["dtype"] = dtype
+    with torch.no_grad():
+        return VPTQAutoModelForCausalLM.from_pretrained(model_name, **kwargs)
+
+
 def _load_gptq_model(model_name: str, model_kwargs: dict[str, Any], backend: str) -> Any:
     from gptqmodel import BACKEND, GPTQModel
 
@@ -148,8 +178,19 @@ def load_model_and_tokenizer_from_config(
 ) -> tuple[Any, Any]:
     model_cfg = cfg["model"]
     model_name = model_cfg["name_or_path"]
-    mixed_spec = parse_mixed_gptq_spec(model_name) if is_mixed_gptq_spec(model_name) else None
-    tokenizer_name = mixed_spec["tokenizer"] if mixed_spec else model_name
+    mixed_spec = (
+        parse_mixed_gptq_spec(model_name) if is_mixed_gptq_spec(model_name) else None
+    )
+    vptq_checkpoint = (
+        parse_vptq_spec(model_name) if is_vptq_spec(model_name) else None
+    )
+    tokenizer_name = (
+        mixed_spec["tokenizer"]
+        if mixed_spec
+        else vptq_checkpoint
+        if vptq_checkpoint
+        else model_name
+    )
     tokenizer_name = _resolve_model_path(tokenizer_name)
 
     tokenizer = AutoTokenizer.from_pretrained(
@@ -167,11 +208,13 @@ def load_model_and_tokenizer_from_config(
     }
     quantization_config = build_quantization_config(cfg)
     if quantization_config is not None:
-        if mixed_spec is not None:
-            raise ValueError("mixed-gptq specs must use quantization.type=none")
+        if mixed_spec is not None or vptq_checkpoint is not None:
+            raise ValueError("mixed-gptq and vptq specs must use quantization.type=none")
         model_kwargs["quantization_config"] = quantization_config
 
-    if mixed_spec is None:
+    if vptq_checkpoint is not None:
+        model = _load_vptq_model(_resolve_model_path(vptq_checkpoint), model_kwargs)
+    elif mixed_spec is None:
         model = _load_plain_model(_resolve_model_path(model_name), model_kwargs)
     else:
         model = _load_mixed_gptq_model(mixed_spec, model_kwargs)

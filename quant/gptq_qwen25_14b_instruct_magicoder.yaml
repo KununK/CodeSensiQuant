@@ -1,0 +1,64 @@
+run:
+  seed: 0
+  overwrite: false
+  log_samples: 3
+
+model:
+  name_or_path: Qwen/Qwen2.5-14B-Instruct
+  dtype: auto
+  device_map: auto
+  trust_remote_code: false
+  low_cpu_mem_usage: true
+  max_memory: null
+
+calibration:
+  # Match the Coder-14B Magicoder experiment so the model family comparison
+  # changes only the pretrained checkpoint.
+  source: hf_dataset
+
+  path: ise-uiuc/Magicoder-OSS-Instruct-75K-Instruction-Response
+  name: null
+  split: train
+
+  num_samples: 256
+  shuffle: true
+  filter: null
+
+  jsonl_path: null
+
+  use_chat_template: true
+  system_prompt: You are an expert Python programmer.
+  user_template: "{instruction}"
+  assistant_template: "{response}"
+
+  text_template: |-
+    {instruction}
+
+    {response}
+  text_columns: ["instruction", "response"]
+
+quantization_defaults:
+  group_size: 128
+  damp_percent: 0.01
+  desc_act: false
+  act_group_aware: true
+  sym: true
+  true_sequential: true
+  batch_size: 16
+  model_seqlen: 4096
+  max_input_length: 4096
+  cache_block_outputs: true
+  backend: null
+
+save:
+  base_output_dir: quant/outputs/gptq
+  name_template: "{model_slug}-gptq-int{bits}-magicoder"
+  output_dir_template: "{base_output_dir}/{name}"
+  safe_serialization: true
+  max_shard_size: 4GB
+  move_to_cpu_before_save: false
+
+jobs:
+  - bits: 8
+  - bits: 4
+  - bits: 2

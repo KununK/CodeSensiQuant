@@ -14,7 +14,16 @@ from typing import Any
 import torch
 from accelerate import init_empty_weights
 from huggingface_hub import HfApi
+from safetensors import safe_open
 from transformers import AutoConfig, AutoModelForCausalLM
+
+from model_loading import (
+    is_mixed_gptq_spec,
+    is_vptq_spec,
+    load_model_and_tokenizer_from_config,
+    parse_mixed_gptq_spec,
+    parse_vptq_spec,
+)
 
 
 DTYPE_BITS = {
@@ -44,6 +53,24 @@ TORCH_DTYPE_BITS = {
 }
 
 WEIGHT_SUFFIXES = (".safetensors", ".bin")
+
+SAFETENSORS_DTYPE_BYTES = {
+    "BOOL": 1,
+    "U8": 1,
+    "I8": 1,
+    "F8_E4M3": 1,
+    "F8_E5M2": 1,
+    "I16": 2,
+    "U16": 2,
+    "F16": 2,
+    "BF16": 2,
+    "I32": 4,
+    "U32": 4,
+    "F32": 4,
+    "I64": 8,
+    "U64": 8,
+    "F64": 8,
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -175,6 +202,76 @@ def local_weight_bytes(model_path: str | Path) -> int | None:
     return total if matched else None
 
 
+def safetensors_layer_bytes(model_path: str | Path) -> dict[int, int] | None:
+    root = Path(model_path).expanduser()
+    if not root.exists():
+        return None
+    files = [root] if root.is_file() else sorted(root.rglob("*.safetensors"))
+    if not files:
+        return None
+
+    by_layer: dict[int, int] = {}
+    layer_pattern = re.compile(r"^model\.layers\.(\d+)\.")
+    for path in files:
+        with safe_open(path, framework="pt", device="cpu") as handle:
+            for key in handle.keys():
+                match = layer_pattern.match(key)
+                if not match:
+                    continue
+                tensor_slice = handle.get_slice(key)
+                dtype = tensor_slice.get_dtype()
+                dtype_bytes = SAFETENSORS_DTYPE_BYTES.get(dtype)
+                if dtype_bytes is None:
+                    raise ValueError(f"Unsupported safetensors dtype {dtype!r} in {path}:{key}")
+                numel = 1
+                for dim in tensor_slice.get_shape():
+                    numel *= int(dim)
+                layer = int(match.group(1))
+                by_layer[layer] = by_layer.get(layer, 0) + numel * dtype_bytes
+    return by_layer
+
+
+def cached_local_weight_bytes(model: str, caches: dict[str, Any]) -> int | None:
+    cache = caches.setdefault("local_weight_bytes", {})
+    if model not in cache:
+        cache[model] = local_weight_bytes(model)
+    return cache[model]
+
+
+def cached_layer_bytes(model: str, caches: dict[str, Any]) -> dict[int, int] | None:
+    cache = caches.setdefault("safetensors_layer_bytes", {})
+    if model not in cache:
+        cache[model] = safetensors_layer_bytes(model)
+    return cache[model]
+
+
+def mixed_gptq_checkpoint_bytes(
+    spec: dict[str, Any],
+    caches: dict[str, Any],
+) -> tuple[int | None, str]:
+    base = spec["base"]
+    donor = spec["donor"]
+    if not is_local_model(base) or not is_local_model(donor):
+        return None, "mixed_gptq_remote_unavailable"
+
+    base_total = cached_local_weight_bytes(base, caches)
+    if base_total is None:
+        return None, "mixed_gptq_base_weight_unavailable"
+
+    base_layers = cached_layer_bytes(base, caches)
+    donor_layers = cached_layer_bytes(donor, caches)
+    if base_layers is None or donor_layers is None:
+        return None, "mixed_gptq_layer_tensor_unavailable"
+
+    try:
+        base_layer_bytes = sum(base_layers[layer] for layer in spec["layers"])
+        donor_layer_bytes = sum(donor_layers[layer] for layer in spec["layers"])
+    except KeyError as exc:
+        return None, f"mixed_gptq_missing_layer_{exc.args[0]}"
+
+    return base_total - base_layer_bytes + donor_layer_bytes, "mixed_gptq_checkpoint_size_estimate"
+
+
 def remote_weight_bytes(model_id: str) -> int | None:
     api = HfApi(endpoint=os.environ.get("HF_ENDPOINT"))
     info = api.model_info(model_id, files_metadata=True)
@@ -213,7 +310,35 @@ def dtype_bits_from_config(config: Any) -> int | None:
     return TORCH_DTYPE_BITS.get(dtype)
 
 
-def nominal_bits(dtype: str, quantization: str, config: Any) -> int | None:
+def vptq_nominal_bits(config: Any) -> float | None:
+    qcfg = getattr(config, "quantization_config", None)
+    if not isinstance(qcfg, dict) or qcfg.get("quant_method") != "vptq":
+        return None
+
+    layer_bits: set[float] = set()
+    for layer_config in qcfg.get("config_for_layers", {}).values():
+        vector_lens = layer_config.get("vector_lens", [])
+        num_centroids = layer_config.get("num_centroids", [])
+        num_res_centroids = layer_config.get("num_res_centroids", [])
+        for index, vector_len in enumerate(vector_lens):
+            if not isinstance(vector_len, int) or vector_len <= 0:
+                continue
+            centroid_count = num_centroids[index] if index < len(num_centroids) else -1
+            residual_count = (
+                num_res_centroids[index] if index < len(num_res_centroids) else -1
+            )
+            bits = 0
+            if isinstance(centroid_count, int) and centroid_count > 1:
+                bits += math.ceil(math.log2(centroid_count))
+            if isinstance(residual_count, int) and residual_count > 1:
+                bits += math.ceil(math.log2(residual_count))
+            if bits:
+                layer_bits.add(bits / vector_len)
+
+    return layer_bits.pop() if len(layer_bits) == 1 else None
+
+
+def nominal_bits(dtype: str, quantization: str, config: Any) -> float | None:
     quantization = quantization.lower()
     dtype = dtype.lower()
 
@@ -224,6 +349,8 @@ def nominal_bits(dtype: str, quantization: str, config: Any) -> int | None:
 
     qcfg = getattr(config, "quantization_config", None)
     if isinstance(qcfg, dict):
+        if qcfg.get("quant_method") == "vptq":
+            return vptq_nominal_bits(config)
         bits = qcfg.get("bits")
         if bits is not None:
             try:
@@ -270,6 +397,11 @@ def runtime_weight_bytes_estimate(
         return int(params * bits / 8), "bnb_lower_bound_excludes_metadata"
 
     qcfg = getattr(config, "quantization_config", None)
+    if isinstance(qcfg, dict) and qcfg.get("quant_method") == "vptq":
+        if checkpoint_bytes is not None:
+            return checkpoint_bytes, "vptq_checkpoint_size"
+        return None, "vptq_checkpoint_unavailable"
+
     if isinstance(qcfg, dict) and qcfg.get("bits") is not None:
         if checkpoint_bytes is not None:
             return checkpoint_bytes, "quantized_checkpoint_size"
@@ -340,20 +472,49 @@ def measure_runtime_load(
     model_kwargs: dict[str, Any] = {
         "device_map": device_map,
         "trust_remote_code": trust_remote_code,
-        "local_files_only": local_files_only if not is_local_model(spec["model"]) else False,
+        "local_files_only": local_files_only
+        if not is_mixed_gptq_spec(spec["model"])
+        and not is_vptq_spec(spec["model"])
+        and not is_local_model(spec["model"])
+        else False,
     }
     dtype = TORCH_DTYPES.get(spec["dtype"].lower())
     if dtype is None:
         raise ValueError(f"Unsupported dtype for runtime measurement: {spec['dtype']}")
     model_kwargs["dtype"] = dtype
 
-    quantization_config = build_runtime_quantization_config(spec["quantization"])
-    if quantization_config is not None:
-        model_kwargs["quantization_config"] = quantization_config
+    if is_mixed_gptq_spec(spec["model"]) or is_vptq_spec(spec["model"]):
+        if spec["quantization"].lower() != "none":
+            raise ValueError("mixed-gptq and vptq specs must use quantization=none")
 
-    with torch.no_grad():
-        model = AutoModelForCausalLM.from_pretrained(spec["model"], **model_kwargs)
-    model.eval()
+        cfg = {
+            "model": {
+                "name_or_path": spec["model"],
+                "dtype": spec["dtype"],
+                "device_map": device_map,
+                "trust_remote_code": trust_remote_code,
+            },
+            "quantization": {"type": "none"},
+        }
+
+        def no_quantization_config(_: dict[str, Any]) -> Any | None:
+            return None
+
+        with torch.no_grad():
+            model, tokenizer = load_model_and_tokenizer_from_config(
+                cfg,
+                TORCH_DTYPES,
+                no_quantization_config,
+            )
+        del tokenizer
+    else:
+        quantization_config = build_runtime_quantization_config(spec["quantization"])
+        if quantization_config is not None:
+            model_kwargs["quantization_config"] = quantization_config
+
+        with torch.no_grad():
+            model = AutoModelForCausalLM.from_pretrained(spec["model"], **model_kwargs)
+        model.eval()
 
     tensor_bytes = unique_tensor_storage_bytes(model)
     hf_device_map = getattr(model, "hf_device_map", None)
@@ -395,32 +556,47 @@ def report_one(
     device_map: str,
 ) -> dict[str, Any]:
     model = spec["model"]
+    mixed_spec = parse_mixed_gptq_spec(model) if is_mixed_gptq_spec(model) else None
+    vptq_checkpoint = parse_vptq_spec(model) if is_vptq_spec(model) else None
+    inspection_model = (
+        mixed_spec["base"]
+        if mixed_spec is not None
+        else vptq_checkpoint
+        if vptq_checkpoint is not None
+        else model
+    )
 
-    if model not in caches:
-        config = load_config(model, trust_remote_code, local_files_only)
+    if inspection_model not in caches:
+        config = load_config(inspection_model, trust_remote_code, local_files_only)
         params = count_parameters_from_config(config, trust_remote_code)
-        caches[model] = {"config": config, "params": params}
+        caches[inspection_model] = {"config": config, "params": params}
     else:
-        config = caches[model]["config"]
-        params = caches[model]["params"]
+        config = caches[inspection_model]["config"]
+        params = caches[inspection_model]["params"]
 
-    if is_local_model(model):
-        checkpoint_bytes = local_weight_bytes(model)
+    if mixed_spec is not None:
+        checkpoint_bytes, size_source = mixed_gptq_checkpoint_bytes(mixed_spec, caches)
+    elif is_local_model(inspection_model):
+        checkpoint_bytes = cached_local_weight_bytes(inspection_model, caches)
         size_source = "local_files"
     elif local_files_only:
         checkpoint_bytes = None
         size_source = "unavailable_local_files_only"
     else:
-        checkpoint_bytes = remote_weight_bytes(model)
+        checkpoint_bytes = remote_weight_bytes(inspection_model)
         size_source = "hf_metadata"
 
-    runtime_bytes, runtime_kind = runtime_weight_bytes_estimate(
-        params=params,
-        dtype=spec["dtype"],
-        quantization=spec["quantization"],
-        config=config,
-        checkpoint_bytes=checkpoint_bytes,
-    )
+    if mixed_spec is not None:
+        runtime_bytes = checkpoint_bytes
+        runtime_kind = size_source
+    else:
+        runtime_bytes, runtime_kind = runtime_weight_bytes_estimate(
+            params=params,
+            dtype=spec["dtype"],
+            quantization=spec["quantization"],
+            config=config,
+            checkpoint_bytes=checkpoint_bytes,
+        )
 
     qcfg = getattr(config, "quantization_config", None)
     qcfg_bits = qcfg.get("bits") if isinstance(qcfg, dict) else None
@@ -436,6 +612,11 @@ def report_one(
 
     row = {
         **spec,
+        "mixed_gptq_base": mixed_spec["base"] if mixed_spec is not None else "",
+        "mixed_gptq_donor": mixed_spec["donor"] if mixed_spec is not None else "",
+        "mixed_gptq_layers": ",".join(str(x) for x in mixed_spec["layers"])
+        if mixed_spec is not None
+        else "",
         "params": params,
         "params_b": params / 1e9,
         "nominal_bits": nominal_bits(spec["dtype"], spec["quantization"], config),
@@ -474,6 +655,9 @@ def write_csv(path: str | Path, rows: list[dict[str, Any]]) -> None:
         "model",
         "dtype",
         "quantization",
+        "mixed_gptq_base",
+        "mixed_gptq_donor",
+        "mixed_gptq_layers",
         "params",
         "params_b",
         "nominal_bits",
@@ -553,6 +737,9 @@ def print_markdown(rows: list[dict[str, Any]]) -> None:
 def error_row(spec: dict[str, str], exc: Exception) -> dict[str, Any]:
     return {
         **spec,
+        "mixed_gptq_base": "",
+        "mixed_gptq_donor": "",
+        "mixed_gptq_layers": "",
         "params": None,
         "params_b": None,
         "nominal_bits": None,

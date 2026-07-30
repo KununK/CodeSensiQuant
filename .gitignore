@@ -15,10 +15,12 @@ __pycache__/
 *.log
 eval/logs/
 quant/logs/
+gptqmodel_offload/
 
 # Generated evaluation and quantization artifacts
 eval/cache/
 eval/outputs/
+quant/cache/
 quant/outputs/
 eval/outputs_*/
 quant/outputs_*/
