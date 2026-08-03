@@ -9,11 +9,16 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 
 MIXED_GPTQ_PREFIX = "mixed-gptq:"
+MIXED_AQLM_PREFIX = "mixed-aqlm:"
 VPTQ_PREFIX = "vptq:"
 
 
 def is_mixed_gptq_spec(model_name: str) -> bool:
     return model_name.startswith(MIXED_GPTQ_PREFIX)
+
+
+def is_mixed_aqlm_spec(model_name: str) -> bool:
+    return model_name.startswith(MIXED_AQLM_PREFIX)
 
 
 def is_vptq_spec(model_name: str) -> bool:
@@ -46,7 +51,25 @@ def parse_layer_list(value: str) -> list[int]:
             layers.append(int(part))
     deduped = sorted(set(layers))
     if not deduped:
-        raise ValueError("mixed-gptq layers must not be empty")
+        raise ValueError("mixed model layers must not be empty")
+    return deduped
+
+
+def parse_module_list(value: str) -> list[str] | None:
+    value = value.strip()
+    if not value or value == "all":
+        return None
+
+    modules = []
+    for part in value.split(","):
+        module = part.strip()
+        if not module:
+            continue
+        modules.append(module)
+
+    deduped = sorted(set(modules))
+    if not deduped:
+        raise ValueError("mixed model modules must not be empty")
     return deduped
 
 
@@ -81,6 +104,81 @@ def parse_mixed_gptq_spec(model_name: str) -> dict[str, Any]:
     }
 
 
+def parse_mixed_aqlm_spec(model_name: str) -> dict[str, Any]:
+    if not is_mixed_aqlm_spec(model_name):
+        raise ValueError(f"Not a mixed AQLM spec: {model_name}")
+
+    raw = model_name[len(MIXED_AQLM_PREFIX) :]
+    fields: dict[str, str] = {}
+    for part in raw.split(";"):
+        if not part:
+            continue
+        if "=" not in part:
+            raise ValueError(
+                "mixed-aqlm spec items must be key=value pairs separated by ';': "
+                f"{model_name}"
+            )
+        key, value = part.split("=", 1)
+        fields[key.strip()] = value.strip()
+
+    missing = {"base"} - set(fields)
+    if missing:
+        raise ValueError(f"mixed-aqlm spec missing required fields: {sorted(missing)}")
+
+    replacements: list[dict[str, Any]] = []
+    if "donor" in fields or "layers" in fields:
+        missing_default = {"donor", "layers"} - set(fields)
+        if missing_default:
+            raise ValueError(
+                f"mixed-aqlm default replacement missing required fields: {sorted(missing_default)}"
+            )
+        modules = parse_module_list(fields.get("modules", ""))
+        replacements.append(
+            {
+                "label": fields.get("label", "donor"),
+                "donor": fields["donor"],
+                "layers": parse_layer_list(fields["layers"]),
+                "modules": modules,
+            }
+        )
+
+    for suffix in ("2", "4"):
+        donor_key = f"donor{suffix}"
+        layers_key = f"layers{suffix}"
+        modules_key = f"modules{suffix}"
+        if donor_key not in fields and layers_key not in fields:
+            continue
+        missing_replacement = {donor_key, layers_key} - set(fields)
+        if missing_replacement:
+            raise ValueError(
+                f"mixed-aqlm replacement {suffix} missing required fields: {sorted(missing_replacement)}"
+            )
+        modules = parse_module_list(fields.get(modules_key, fields.get("modules", "")))
+        replacements.append(
+            {
+                "label": suffix,
+                "donor": fields[donor_key],
+                "layers": parse_layer_list(fields[layers_key]),
+                "modules": modules,
+            }
+        )
+
+    if not replacements:
+        raise ValueError(
+            "mixed-aqlm spec must include donor/layers or donor2/layers2 and/or donor4/layers4"
+        )
+
+    union_layers = sorted({layer for item in replacements for layer in item["layers"]})
+    return {
+        "base": fields["base"],
+        "donor": replacements[0]["donor"],
+        "layers": union_layers,
+        "replacements": replacements,
+        "tokenizer": fields.get("tokenizer", fields["base"]),
+        "label": fields.get("label", ""),
+    }
+
+
 def _resolve_model_path(path: str) -> str:
     local_path = Path(path)
     if local_path.exists():
@@ -104,6 +202,23 @@ def _transformer_layers(model: Any) -> Any:
 def _load_plain_model(model_name: str, model_kwargs: dict[str, Any]) -> Any:
     with torch.no_grad():
         return AutoModelForCausalLM.from_pretrained(model_name, **model_kwargs)
+
+
+def _get_nested_module(module: Any, module_path: str) -> Any:
+    current = module
+    for part in module_path.split("."):
+        if not hasattr(current, part):
+            raise ValueError(f"Could not locate module path {module_path!r}")
+        current = getattr(current, part)
+    return current
+
+
+def _set_nested_module(module: Any, module_path: str, replacement: Any) -> None:
+    parent_path, _, leaf_name = module_path.rpartition(".")
+    parent = _get_nested_module(module, parent_path) if parent_path else module
+    if not hasattr(parent, leaf_name):
+        raise ValueError(f"Could not locate module path {module_path!r}")
+    setattr(parent, leaf_name, replacement)
 
 
 def _load_vptq_model(model_name: str, model_kwargs: dict[str, Any]) -> Any:
@@ -135,15 +250,12 @@ def _load_gptq_model(model_name: str, model_kwargs: dict[str, Any], backend: str
     return wrapper.model
 
 
-def _load_mixed_gptq_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -> Any:
-    base_name = _resolve_model_path(spec["base"])
-    donor_name = _resolve_model_path(spec["donor"])
-    layers_to_restore = spec["layers"]
-    backend = spec["backend"]
-
-    base_model = _load_gptq_model(base_name, model_kwargs, backend)
-    donor_model = _load_gptq_model(donor_name, model_kwargs, backend)
-
+def _restore_transformer_blocks(
+    base_model: Any,
+    donor_model: Any,
+    layers_to_restore: list[int],
+    modules_to_restore: list[str] | None = None,
+) -> None:
     base_layers = _transformer_layers(base_model)
     donor_layers = _transformer_layers(donor_model)
     if len(base_layers) != len(donor_layers):
@@ -154,7 +266,33 @@ def _load_mixed_gptq_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -
     for layer in layers_to_restore:
         if layer < 0 or layer >= len(base_layers):
             raise ValueError(f"Layer index {layer} out of range 0..{len(base_layers) - 1}")
-        base_layers[layer] = donor_layers[layer]
+        if modules_to_restore is None:
+            base_layers[layer] = donor_layers[layer]
+            continue
+        for module_name in modules_to_restore:
+            _set_nested_module(
+                base_layers[layer],
+                module_name,
+                _get_nested_module(donor_layers[layer], module_name),
+            )
+
+
+def _cleanup_donor_model(donor_model: Any) -> None:
+    del donor_model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def _load_mixed_gptq_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -> Any:
+    base_name = _resolve_model_path(spec["base"])
+    donor_name = _resolve_model_path(spec["donor"])
+    layers_to_restore = spec["layers"]
+    backend = spec["backend"]
+
+    base_model = _load_gptq_model(base_name, model_kwargs, backend)
+    donor_model = _load_gptq_model(donor_name, model_kwargs, backend)
+    _restore_transformer_blocks(base_model, donor_model, layers_to_restore)
 
     base_model.config.codesensiquant_mixed_gptq = {
         "base": spec["base"],
@@ -164,10 +302,33 @@ def _load_mixed_gptq_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -
         "strategy": "restore_transformer_blocks_from_donor",
     }
 
-    del donor_model
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    _cleanup_donor_model(donor_model)
+    return base_model
+
+
+def _load_mixed_aqlm_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -> Any:
+    base_name = _resolve_model_path(spec["base"])
+
+    base_model = _load_plain_model(base_name, model_kwargs)
+    for replacement in spec["replacements"]:
+        donor_name = _resolve_model_path(replacement["donor"])
+        donor_model = _load_plain_model(donor_name, model_kwargs)
+        _restore_transformer_blocks(
+            base_model,
+            donor_model,
+            replacement["layers"],
+            replacement.get("modules"),
+        )
+        _cleanup_donor_model(donor_model)
+
+    base_model.config.codesensiquant_mixed_aqlm = {
+        "base": spec["base"],
+        "donor": spec["donor"],
+        "layers": spec["layers"],
+        "replacements": spec["replacements"],
+        "strategy": "restore_transformer_blocks_or_modules_from_donor",
+    }
+
     return base_model
 
 
@@ -181,12 +342,19 @@ def load_model_and_tokenizer_from_config(
     mixed_spec = (
         parse_mixed_gptq_spec(model_name) if is_mixed_gptq_spec(model_name) else None
     )
+    mixed_aqlm_spec = (
+        parse_mixed_aqlm_spec(model_name) if is_mixed_aqlm_spec(model_name) else None
+    )
+    if mixed_spec is not None and mixed_aqlm_spec is not None:
+        raise ValueError("A model spec cannot be both mixed-gptq and mixed-aqlm")
     vptq_checkpoint = (
         parse_vptq_spec(model_name) if is_vptq_spec(model_name) else None
     )
     tokenizer_name = (
         mixed_spec["tokenizer"]
         if mixed_spec
+        else mixed_aqlm_spec["tokenizer"]
+        if mixed_aqlm_spec
         else vptq_checkpoint
         if vptq_checkpoint
         else model_name
@@ -208,16 +376,18 @@ def load_model_and_tokenizer_from_config(
     }
     quantization_config = build_quantization_config(cfg)
     if quantization_config is not None:
-        if mixed_spec is not None or vptq_checkpoint is not None:
-            raise ValueError("mixed-gptq and vptq specs must use quantization.type=none")
+        if mixed_spec is not None or mixed_aqlm_spec is not None or vptq_checkpoint is not None:
+            raise ValueError("mixed-gptq, mixed-aqlm, and vptq specs must use quantization.type=none")
         model_kwargs["quantization_config"] = quantization_config
 
     if vptq_checkpoint is not None:
         model = _load_vptq_model(_resolve_model_path(vptq_checkpoint), model_kwargs)
-    elif mixed_spec is None:
-        model = _load_plain_model(_resolve_model_path(model_name), model_kwargs)
-    else:
+    elif mixed_spec is not None:
         model = _load_mixed_gptq_model(mixed_spec, model_kwargs)
+    elif mixed_aqlm_spec is not None:
+        model = _load_mixed_aqlm_model(mixed_aqlm_spec, model_kwargs)
+    else:
+        model = _load_plain_model(_resolve_model_path(model_name), model_kwargs)
 
     model.requires_grad_(False)
     model.eval()

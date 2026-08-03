@@ -18,9 +18,11 @@ from safetensors import safe_open
 from transformers import AutoConfig, AutoModelForCausalLM
 
 from model_loading import (
+    is_mixed_aqlm_spec,
     is_mixed_gptq_spec,
     is_vptq_spec,
     load_model_and_tokenizer_from_config,
+    parse_mixed_aqlm_spec,
     parse_mixed_gptq_spec,
     parse_vptq_spec,
 )
@@ -71,6 +73,18 @@ SAFETENSORS_DTYPE_BYTES = {
     "U64": 8,
     "F64": 8,
 }
+
+TRANSFORMER_BLOCK_MODULES = (
+    "self_attn.q_proj",
+    "self_attn.k_proj",
+    "self_attn.v_proj",
+    "self_attn.o_proj",
+    "mlp.gate_proj",
+    "mlp.up_proj",
+    "mlp.down_proj",
+    "input_layernorm",
+    "post_attention_layernorm",
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -231,6 +245,47 @@ def safetensors_layer_bytes(model_path: str | Path) -> dict[int, int] | None:
     return by_layer
 
 
+def safetensors_layer_module_bytes(
+    model_path: str | Path,
+) -> dict[tuple[int, str], int] | None:
+    root = Path(model_path).expanduser()
+    if not root.exists():
+        return None
+    files = [root] if root.is_file() else sorted(root.rglob("*.safetensors"))
+    if not files:
+        return None
+
+    by_module: dict[tuple[int, str], int] = {}
+    layer_pattern = re.compile(r"^model\.layers\.(\d+)\.(.+)$")
+    for path in files:
+        with safe_open(path, framework="pt", device="cpu") as handle:
+            for key in handle.keys():
+                match = layer_pattern.match(key)
+                if not match:
+                    continue
+                rest = match.group(2)
+                module_name = None
+                for candidate in TRANSFORMER_BLOCK_MODULES:
+                    if rest.startswith(candidate + "."):
+                        module_name = candidate
+                        break
+                if module_name is None:
+                    continue
+
+                tensor_slice = handle.get_slice(key)
+                dtype = tensor_slice.get_dtype()
+                dtype_bytes = SAFETENSORS_DTYPE_BYTES.get(dtype)
+                if dtype_bytes is None:
+                    raise ValueError(f"Unsupported safetensors dtype {dtype!r} in {path}:{key}")
+                numel = 1
+                for dim in tensor_slice.get_shape():
+                    numel *= int(dim)
+                layer = int(match.group(1))
+                module_key = (layer, module_name)
+                by_module[module_key] = by_module.get(module_key, 0) + numel * dtype_bytes
+    return by_module
+
+
 def cached_local_weight_bytes(model: str, caches: dict[str, Any]) -> int | None:
     cache = caches.setdefault("local_weight_bytes", {})
     if model not in cache:
@@ -245,31 +300,108 @@ def cached_layer_bytes(model: str, caches: dict[str, Any]) -> dict[int, int] | N
     return cache[model]
 
 
+def cached_layer_module_bytes(
+    model: str,
+    caches: dict[str, Any],
+) -> dict[tuple[int, str], int] | None:
+    cache = caches.setdefault("safetensors_layer_module_bytes", {})
+    if model not in cache:
+        cache[model] = safetensors_layer_module_bytes(model)
+    return cache[model]
+
+
+def mixed_checkpoint_bytes(
+    spec: dict[str, Any],
+    caches: dict[str, Any],
+    label: str,
+) -> tuple[int | None, str]:
+    base = spec["base"]
+    replacements = spec.get("replacements") or [
+        {"donor": spec["donor"], "layers": spec["layers"]}
+    ]
+    donors = [replacement["donor"] for replacement in replacements]
+    if not is_local_model(base) or any(not is_local_model(donor) for donor in donors):
+        return None, f"{label}_remote_unavailable"
+
+    base_total = cached_local_weight_bytes(base, caches)
+    if base_total is None:
+        return None, f"{label}_base_weight_unavailable"
+
+    base_layers = cached_layer_bytes(base, caches)
+    donor_layers_by_path = {
+        donor: cached_layer_bytes(donor, caches)
+        for donor in dict.fromkeys(donors)
+    }
+    if base_layers is None or any(layers is None for layers in donor_layers_by_path.values()):
+        return None, f"{label}_layer_tensor_unavailable"
+
+    current_layer_bytes = dict(base_layers)
+    needs_module_bytes = any(replacement.get("modules") for replacement in replacements)
+    current_module_bytes: dict[tuple[int, str], int] = {}
+    donor_modules_by_path: dict[str, dict[tuple[int, str], int] | None] = {}
+    if needs_module_bytes:
+        base_modules = cached_layer_module_bytes(base, caches)
+        donor_modules_by_path = {
+            donor: cached_layer_module_bytes(donor, caches)
+            for donor in dict.fromkeys(donors)
+        }
+        if base_modules is None or any(
+            modules is None for modules in donor_modules_by_path.values()
+        ):
+            return None, f"{label}_module_tensor_unavailable"
+        current_module_bytes = dict(base_modules)
+
+    total = base_total
+    try:
+        for replacement in replacements:
+            donor_layers = donor_layers_by_path[replacement["donor"]]
+            if donor_layers is None:
+                return None, f"{label}_layer_tensor_unavailable"
+            for layer in replacement["layers"]:
+                modules = replacement.get("modules")
+                if not modules:
+                    total -= current_layer_bytes[layer]
+                    total += donor_layers[layer]
+                    current_layer_bytes[layer] = donor_layers[layer]
+                    if needs_module_bytes:
+                        donor_modules = donor_modules_by_path[replacement["donor"]]
+                        if donor_modules is None:
+                            return None, f"{label}_module_tensor_unavailable"
+                        for module_name in TRANSFORMER_BLOCK_MODULES:
+                            module_key = (layer, module_name)
+                            if module_key in donor_modules:
+                                current_module_bytes[module_key] = donor_modules[module_key]
+                    continue
+
+                donor_modules = donor_modules_by_path[replacement["donor"]]
+                if donor_modules is None:
+                    return None, f"{label}_module_tensor_unavailable"
+                for module_name in modules:
+                    module_key = (layer, module_name)
+                    current_bytes = current_module_bytes[module_key]
+                    donor_bytes = donor_modules[module_key]
+                    delta = donor_bytes - current_bytes
+                    total += delta
+                    current_layer_bytes[layer] += delta
+                    current_module_bytes[module_key] = donor_bytes
+    except KeyError as exc:
+        return None, f"{label}_missing_tensor_{exc.args[0]}"
+
+    return total, f"{label}_checkpoint_size_estimate"
+
+
 def mixed_gptq_checkpoint_bytes(
     spec: dict[str, Any],
     caches: dict[str, Any],
 ) -> tuple[int | None, str]:
-    base = spec["base"]
-    donor = spec["donor"]
-    if not is_local_model(base) or not is_local_model(donor):
-        return None, "mixed_gptq_remote_unavailable"
+    return mixed_checkpoint_bytes(spec, caches, "mixed_gptq")
 
-    base_total = cached_local_weight_bytes(base, caches)
-    if base_total is None:
-        return None, "mixed_gptq_base_weight_unavailable"
 
-    base_layers = cached_layer_bytes(base, caches)
-    donor_layers = cached_layer_bytes(donor, caches)
-    if base_layers is None or donor_layers is None:
-        return None, "mixed_gptq_layer_tensor_unavailable"
-
-    try:
-        base_layer_bytes = sum(base_layers[layer] for layer in spec["layers"])
-        donor_layer_bytes = sum(donor_layers[layer] for layer in spec["layers"])
-    except KeyError as exc:
-        return None, f"mixed_gptq_missing_layer_{exc.args[0]}"
-
-    return base_total - base_layer_bytes + donor_layer_bytes, "mixed_gptq_checkpoint_size_estimate"
+def mixed_aqlm_checkpoint_bytes(
+    spec: dict[str, Any],
+    caches: dict[str, Any],
+) -> tuple[int | None, str]:
+    return mixed_checkpoint_bytes(spec, caches, "mixed_aqlm")
 
 
 def remote_weight_bytes(model_id: str) -> int | None:
@@ -474,6 +606,7 @@ def measure_runtime_load(
         "trust_remote_code": trust_remote_code,
         "local_files_only": local_files_only
         if not is_mixed_gptq_spec(spec["model"])
+        and not is_mixed_aqlm_spec(spec["model"])
         and not is_vptq_spec(spec["model"])
         and not is_local_model(spec["model"])
         else False,
@@ -483,9 +616,13 @@ def measure_runtime_load(
         raise ValueError(f"Unsupported dtype for runtime measurement: {spec['dtype']}")
     model_kwargs["dtype"] = dtype
 
-    if is_mixed_gptq_spec(spec["model"]) or is_vptq_spec(spec["model"]):
+    if (
+        is_mixed_gptq_spec(spec["model"])
+        or is_mixed_aqlm_spec(spec["model"])
+        or is_vptq_spec(spec["model"])
+    ):
         if spec["quantization"].lower() != "none":
-            raise ValueError("mixed-gptq and vptq specs must use quantization=none")
+            raise ValueError("mixed-gptq, mixed-aqlm, and vptq specs must use quantization=none")
 
         cfg = {
             "model": {
@@ -557,10 +694,19 @@ def report_one(
 ) -> dict[str, Any]:
     model = spec["model"]
     mixed_spec = parse_mixed_gptq_spec(model) if is_mixed_gptq_spec(model) else None
+    mixed_aqlm_spec = parse_mixed_aqlm_spec(model) if is_mixed_aqlm_spec(model) else None
+    mixed_any_spec = mixed_spec or mixed_aqlm_spec
+    mixed_kind = (
+        "mixed_gptq"
+        if mixed_spec is not None
+        else "mixed_aqlm"
+        if mixed_aqlm_spec is not None
+        else ""
+    )
     vptq_checkpoint = parse_vptq_spec(model) if is_vptq_spec(model) else None
     inspection_model = (
-        mixed_spec["base"]
-        if mixed_spec is not None
+        mixed_any_spec["base"]
+        if mixed_any_spec is not None
         else vptq_checkpoint
         if vptq_checkpoint is not None
         else model
@@ -576,6 +722,8 @@ def report_one(
 
     if mixed_spec is not None:
         checkpoint_bytes, size_source = mixed_gptq_checkpoint_bytes(mixed_spec, caches)
+    elif mixed_aqlm_spec is not None:
+        checkpoint_bytes, size_source = mixed_aqlm_checkpoint_bytes(mixed_aqlm_spec, caches)
     elif is_local_model(inspection_model):
         checkpoint_bytes = cached_local_weight_bytes(inspection_model, caches)
         size_source = "local_files"
@@ -586,7 +734,7 @@ def report_one(
         checkpoint_bytes = remote_weight_bytes(inspection_model)
         size_source = "hf_metadata"
 
-    if mixed_spec is not None:
+    if mixed_any_spec is not None:
         runtime_bytes = checkpoint_bytes
         runtime_kind = size_source
     else:
@@ -612,6 +760,31 @@ def report_one(
 
     row = {
         **spec,
+        "mixed_kind": mixed_kind,
+        "mixed_base": mixed_any_spec["base"] if mixed_any_spec is not None else "",
+        "mixed_donor": ",".join(
+            dict.fromkeys(
+                replacement["donor"]
+                for replacement in (
+                    mixed_any_spec.get("replacements")
+                    or [{"donor": mixed_any_spec["donor"]}]
+                )
+            )
+        )
+        if mixed_any_spec is not None
+        else "",
+        "mixed_layers": ",".join(str(x) for x in mixed_any_spec["layers"])
+        if mixed_any_spec is not None
+        else "",
+        "mixed_modules": ",".join(
+            dict.fromkeys(
+                module
+                for replacement in (mixed_any_spec.get("replacements") or [])
+                for module in (replacement.get("modules") or ["<full-layer>"])
+            )
+        )
+        if mixed_any_spec is not None
+        else "",
         "mixed_gptq_base": mixed_spec["base"] if mixed_spec is not None else "",
         "mixed_gptq_donor": mixed_spec["donor"] if mixed_spec is not None else "",
         "mixed_gptq_layers": ",".join(str(x) for x in mixed_spec["layers"])
@@ -655,6 +828,11 @@ def write_csv(path: str | Path, rows: list[dict[str, Any]]) -> None:
         "model",
         "dtype",
         "quantization",
+        "mixed_kind",
+        "mixed_base",
+        "mixed_donor",
+        "mixed_layers",
+        "mixed_modules",
         "mixed_gptq_base",
         "mixed_gptq_donor",
         "mixed_gptq_layers",
@@ -737,6 +915,11 @@ def print_markdown(rows: list[dict[str, Any]]) -> None:
 def error_row(spec: dict[str, str], exc: Exception) -> dict[str, Any]:
     return {
         **spec,
+        "mixed_kind": "",
+        "mixed_base": "",
+        "mixed_donor": "",
+        "mixed_layers": "",
+        "mixed_modules": "",
         "mixed_gptq_base": "",
         "mixed_gptq_donor": "",
         "mixed_gptq_layers": "",

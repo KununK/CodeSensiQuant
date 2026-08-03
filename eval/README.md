@@ -1059,6 +1059,43 @@ RUN_SPECS=(
 - `backend` 默认建议使用 `triton`，并且 base/donor 必须使用同一个 backend，避免 Exllama/Triton 等不同 GPTQ CUDA kernel 混用。
 - 逐层 profile 可以用 `quant/make_gptq_layer_restore_profile.py` 生成；当前仓库已提供 `eval/profiles/sensitivity/*restore_int4_by_layer.sh` 和 `eval/profiles/sensitivity/*degrade_int2_by_layer.sh`。
 
+`model` 也支持 `mixed-aqlm:` 描述，用于 AQLM oracle mixed 实验。第一版同样是加载 base checkpoint 后，把指定 Transformer block 替换为 donor checkpoint 中的同层 block，不生成新的 checkpoint。
+
+```text
+mixed-aqlm:base=<base_dir>;donor=<donor_dir>;tokenizer=<tokenizer_dir>;layers=<layer_list>
+```
+
+如果只替换指定层里的部分子模块，可以添加 `modules=<module_list>`。模块名使用模型内部路径，例如：
+
+```text
+mixed-aqlm:base=<base_dir>;donor=<donor_dir>;tokenizer=<tokenizer_dir>;layers=16-44;modules=mlp.gate_proj,mlp.up_proj,mlp.down_proj
+```
+
+也支持按顺序应用多个 donor，例如先把一段层替换成 2bit，再把 top-k 层覆盖成 4bit：
+
+```text
+mixed-aqlm:base=<1bit_dir>;donor2=<2bit_dir>;layers2=<layer_list>;donor4=<4bit_dir>;layers4=<layer_list>;tokenizer=<tokenizer_dir>
+```
+
+多 donor 写法中可以用 `modules2=` 和 `modules4=` 分别控制每个 donor 替换的模块；如果只写 `modules=`，则作为所有 donor 的默认模块过滤器。
+
+AQLM `2bit -> 4bit` 逐层恢复示例：
+
+```bash
+RUN_SPECS=(
+  "qwen25-coder-14b-instruct-aqlm-2bit-restore-l00-4bit|mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=0|auto|none"
+)
+```
+
+注意：
+
+- `quantization` 必须是 `none`，因为 base/donor 本身已经是 AQLM HF checkpoint。
+- `layers` 支持 `0`、`0,3,7`、`0-7` 这类格式。
+- `modules` 支持 `self_attn.q_proj`、`self_attn.k_proj`、`self_attn.v_proj`、`self_attn.o_proj`、`mlp.gate_proj`、`mlp.up_proj`、`mlp.down_proj` 等子模块；不写 `modules` 时替换整层 Transformer block。
+- 多 donor 写法按 `donor2/layers2/modules2` 后 `donor4/layers4/modules4` 的顺序替换；重叠层或重叠模块以后出现的 donor 为准。
+- 逐层 profile 可以用 `quant/make_aqlm_layer_restore_profile.py` 生成。
+- 当前 mixed-aqlm 会同时加载 base 和 donor checkpoint，再把 donor 的指定层或指定模块挂到 base 上；单卡实验建议先用一个 layer/module 做 smoke，避免 device_map/offload 或峰值显存问题。
+
 实验解释：
 
 - `int4 -> int2`: 某层替换成 Int2 后掉分越明显，说明该层越敏感，越应该保留 Int4。
