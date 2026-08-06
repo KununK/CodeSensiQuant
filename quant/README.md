@@ -752,28 +752,37 @@ The key observations are:
 - SpQR W3 is a strong 4.19 BPW reference point, but current evaluation uses a
   dense dequantized checkpoint and formula BPW.
 
-The next quantization work should not add more baselines by default.  It should
-implement oracle mixed AQLM experiments:
+The baseline phase should now stay closed unless a missing reviewer-critical
+method appears.  The active method-development path is AQLM mixed quantization:
 
-1. `AQLM 2bit base + selected modules restored from AQLM 4bit`.
-   Target BPW: around 4.1-4.3.  This is the main path for challenging SpQR W3
-   and AWQ W4 at lower memory.
-2. `AQLM 1bit base + selected modules restored from AQLM 2bit`.
-   This tests whether code-sensitive module allocation can recover from the
-   direct 1bit collapse.
-
-Start with layer-level restore for fast curves, then move to module-level
-restore:
+- AQLM 1bit collapses directly at `2.5853 BPW / 11.84%`.
+- AQLM 2bit is the strongest low-bit baseline at `3.6699 BPW / 75.39%`.
+- Layer-level mixed AQLM recovers substantially: restoring the `16-44` window
+  from 1bit to 2bit reaches `3.2406 BPW / 62.31%`.
+- Module-level mixed AQLM is better than whole-window restore.  The current best
+  Qwen2.5-Coder-14B-Instruct setting is:
 
 ```text
-attention vs mlp
-q_proj/k_proj/v_proj/o_proj
-gate_proj/up_proj/down_proj
+1bit base
+20-40 all-linear -> 2bit
+16-19,41-44 MLP+v_proj -> 2bit
+BPW 3.1958 / Weighted Total 63.55%
 ```
 
-Only after the oracle curves show a useful BPW/accuracy tradeoff should we train
-the code-sensitive classifier.  Classifier labels should be derived from
-`gain / extra_bpw_cost`, not assigned manually.
+The latest summaries are:
+
+```text
+/data/vlm/jlk/Quant/report/8_01
+/data/vlm/jlk/Quant/report/8_03
+```
+
+The two same-BPW placement controls in the 8_03 module combo report fall to
+`31.88%` and `24.61%`, so the gain is not explained by 2bit budget alone.  The
+next quantization work should move from whole-module replacement to
+group/channel-level selection inside the sensitive layer/module region.  Start
+with an oracle prototype using the existing AQLM 1bit base and 2bit donor, then
+turn it into a real PTQ method only if the fine-grained oracle improves the
+`BPW < 3.2` frontier.
 
 ## Evaluation Commands
 
