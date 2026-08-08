@@ -784,6 +784,106 @@ with an oracle prototype using the existing AQLM 1bit base and 2bit donor, then
 turn it into a real PTQ method only if the fine-grained oracle improves the
 `BPW < 3.2` frontier.
 
+## Fine-Grained AQLM Prototype
+
+The `fine-grained-mixed` branch adds a first oracle prototype for output-channel
+group selection.  It does not retrain AQLM codebooks and does not yet define a
+compressed storage format.  At evaluation time it loads the AQLM 1bit base and
+uses selected output-channel groups from the AQLM 2bit donor.
+
+Score candidate groups on Magicoder calibration activations:
+
+```bash
+cd /data/vlm/jlk/Quant/CodeSensiQuant
+source /data/vlm/jlk/switch-cuda.sh 12.6
+source .venv/bin/activate
+
+CUDA_VISIBLE_DEVICES=2 python quant/aqlm_group_mixed/score_groups.py \
+  --base quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --donor quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --calibration quant/cache/aqlm/magicoder-qwen25-coder-14b-1024x4096.pth \
+  --output quant/cache/aqlm_group_scores/qwen25-coder-14b-module-frontier-g128-s4-t512.json \
+  --preset module_frontier \
+  --group-size 128 \
+  --num-samples 4 \
+  --tokens-per-sample 512
+```
+
+Build top-score, random, or low-score plans:
+
+```bash
+python quant/aqlm_group_mixed/make_plan.py \
+  --scores quant/cache/aqlm_group_scores/qwen25-coder-14b-module-frontier-g128-s4-t512.json \
+  --output quant/cache/aqlm_group_plans/qwen25-coder-14b-module-frontier-g128-top512.json \
+  --strategy top \
+  --num-groups 512
+
+python quant/aqlm_group_mixed/make_plan.py \
+  --scores quant/cache/aqlm_group_scores/qwen25-coder-14b-module-frontier-g128-s4-t512.json \
+  --output quant/cache/aqlm_group_plans/qwen25-coder-14b-module-frontier-g128-random512.json \
+  --strategy random \
+  --num-groups 512 \
+  --seed 0
+```
+
+The default `global` selection spends the whole budget on the highest scoring
+groups across all modules.  If this over-concentrates the selected groups, use
+coverage-aware per-module selection.  It keeps the same total group budget but
+allocates quotas proportionally to each module before selecting top or random
+groups within that module:
+
+```bash
+python quant/aqlm_group_mixed/make_plan.py \
+  --scores quant/cache/aqlm_group_scores/qwen25-coder-14b-module-frontier-g128-s32-t1024.json \
+  --output quant/cache/aqlm_group_plans/qwen25-coder-14b-module-frontier-per-module-top-g128-n8192.json \
+  --strategy top \
+  --selection-scope per-module \
+  --num-groups 8192
+
+python quant/aqlm_group_mixed/make_plan.py \
+  --scores quant/cache/aqlm_group_scores/qwen25-coder-14b-module-frontier-g128-s32-t1024.json \
+  --output quant/cache/aqlm_group_plans/qwen25-coder-14b-module-frontier-per-module-random-g128-n8192.json \
+  --strategy random \
+  --selection-scope per-module \
+  --num-groups 8192 \
+  --seed 0
+```
+
+Use the plan in an eval profile with `mixed-aqlm-group:`:
+
+```text
+mixed-aqlm-group:base=<1bit_hf>;donor=<2bit_hf>;plan=<plan_json>;tokenizer=<1bit_hf>
+```
+
+The profile can be generated from one or more plans:
+
+```bash
+python quant/aqlm_group_mixed/make_profile.py \
+  --base-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --donor-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --profile-name qwen25_coder_14b_instruct_aqlm_group_mixed \
+  --run-prefix qwen25-coder-14b-instruct-aqlm-group-mixed \
+  --plan quant/cache/aqlm_group_plans/qwen25-coder-14b-module-frontier-g128-top512.json \
+  --plan quant/cache/aqlm_group_plans/qwen25-coder-14b-module-frontier-g128-random512.json \
+  --output eval/profiles/sensitivity/qwen25_coder_14b_instruct_aqlm_group_mixed.sh
+```
+
+This path is deliberately an oracle/proxy.  Runtime memory can be higher than
+the final intended BPW because selected donor modules are kept alive for group
+replacement.  The scientific question is whether score-selected groups beat
+same-budget random/low-score controls before implementing a real packed mixed
+storage format.
+
+The first `donor_output - base_output` group score is an exploration tool, not
+the final code-sensitivity criterion.  In the 2026-08-08 Qwen2.5-Coder-14B run,
+global top selection over-concentrated groups, coverage-aware per-module
+selection improved stability, and high-budget random could match or exceed top.
+This indicates that raw quantization/output-delta importance does not reliably
+predict downstream code sensitivity.  The useful direction is to start from a
+stronger high-BPW mixed configuration and use finer-grained selection to reduce
+BPW while preserving accuracy, then replace this oracle with a task/code-aware
+scorer or classifier.
+
 ## Evaluation Commands
 
 Run all currently configured local Qwen2.5-Coder-14B baselines:

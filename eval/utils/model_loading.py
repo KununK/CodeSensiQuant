@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import gc
+import json
 from pathlib import Path
 from typing import Any, Callable
 
 import torch
+from torch import nn
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 
 MIXED_GPTQ_PREFIX = "mixed-gptq:"
 MIXED_AQLM_PREFIX = "mixed-aqlm:"
+MIXED_AQLM_GROUP_PREFIX = "mixed-aqlm-group:"
 VPTQ_PREFIX = "vptq:"
 
 
@@ -19,6 +22,10 @@ def is_mixed_gptq_spec(model_name: str) -> bool:
 
 def is_mixed_aqlm_spec(model_name: str) -> bool:
     return model_name.startswith(MIXED_AQLM_PREFIX)
+
+
+def is_mixed_aqlm_group_spec(model_name: str) -> bool:
+    return model_name.startswith(MIXED_AQLM_GROUP_PREFIX)
 
 
 def is_vptq_spec(model_name: str) -> bool:
@@ -179,6 +186,36 @@ def parse_mixed_aqlm_spec(model_name: str) -> dict[str, Any]:
     }
 
 
+def parse_mixed_aqlm_group_spec(model_name: str) -> dict[str, Any]:
+    if not is_mixed_aqlm_group_spec(model_name):
+        raise ValueError(f"Not a group-mixed AQLM spec: {model_name}")
+
+    raw = model_name[len(MIXED_AQLM_GROUP_PREFIX) :]
+    fields: dict[str, str] = {}
+    for part in raw.split(";"):
+        if not part:
+            continue
+        if "=" not in part:
+            raise ValueError(
+                "mixed-aqlm-group spec items must be key=value pairs separated by ';': "
+                f"{model_name}"
+            )
+        key, value = part.split("=", 1)
+        fields[key.strip()] = value.strip()
+
+    missing = {"base", "donor", "plan"} - set(fields)
+    if missing:
+        raise ValueError(f"mixed-aqlm-group spec missing required fields: {sorted(missing)}")
+
+    return {
+        "base": fields["base"],
+        "donor": fields["donor"],
+        "plan": fields["plan"],
+        "tokenizer": fields.get("tokenizer", fields["base"]),
+        "label": fields.get("label", ""),
+    }
+
+
 def _resolve_model_path(path: str) -> str:
     local_path = Path(path)
     if local_path.exists():
@@ -219,6 +256,42 @@ def _set_nested_module(module: Any, module_path: str, replacement: Any) -> None:
     if not hasattr(parent, leaf_name):
         raise ValueError(f"Could not locate module path {module_path!r}")
     setattr(parent, leaf_name, replacement)
+
+
+def _module_device(module: Any) -> torch.device:
+    for tensor in list(module.parameters(recurse=False)) + list(module.buffers(recurse=False)):
+        return tensor.device
+    for tensor in list(module.parameters()) + list(module.buffers()):
+        return tensor.device
+    return torch.device("cpu")
+
+
+class OutputChannelGroupMixedLinear(nn.Module):
+    """Use donor output channels for selected groups and base channels elsewhere."""
+
+    def __init__(
+        self,
+        base_module: nn.Module,
+        donor_module: nn.Module,
+        channels: list[int],
+    ) -> None:
+        super().__init__()
+        if not channels:
+            raise ValueError("OutputChannelGroupMixedLinear requires at least one channel")
+        self.base_module = base_module
+        self.donor_module = donor_module.to(_module_device(base_module))
+        self.in_features = getattr(base_module, "in_features", None)
+        self.out_features = getattr(base_module, "out_features", None)
+        self.bias = getattr(base_module, "bias", None)
+        self.register_buffer("channels", torch.tensor(sorted(set(channels)), dtype=torch.long))
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        base_output = self.base_module(inputs)
+        donor_output = self.donor_module(inputs)
+        channels = self.channels.to(base_output.device)
+        mixed_output = base_output.clone()
+        mixed_output[..., channels] = donor_output[..., channels].to(mixed_output.dtype)
+        return mixed_output
 
 
 def _load_vptq_model(model_name: str, model_kwargs: dict[str, Any]) -> Any:
@@ -332,6 +405,91 @@ def _load_mixed_aqlm_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -
     return base_model
 
 
+def _channels_from_group_entry(entry: dict[str, Any], out_features: int) -> list[int]:
+    if "channels" in entry:
+        channels = [int(channel) for channel in entry["channels"]]
+    else:
+        group_size = int(entry["group_size"])
+        channels = []
+        for group in entry.get("groups", []):
+            group = int(group)
+            start = group * group_size
+            end = min(start + group_size, out_features)
+            if start >= out_features:
+                raise ValueError(
+                    f"Group {group} with group_size={group_size} starts beyond out_features={out_features}"
+                )
+            channels.extend(range(start, end))
+
+    deduped = sorted(set(channels))
+    if not deduped:
+        raise ValueError(f"Group plan entry has no channels: {entry}")
+    if deduped[0] < 0 or deduped[-1] >= out_features:
+        raise ValueError(
+            f"Group plan channel range {deduped[0]}..{deduped[-1]} out of 0..{out_features - 1}"
+        )
+    return deduped
+
+
+def _load_group_plan(plan_path: str) -> list[dict[str, Any]]:
+    path = Path(_resolve_model_path(plan_path))
+    with path.open("r", encoding="utf-8") as f:
+        plan = json.load(f)
+    if isinstance(plan, dict):
+        entries = plan.get("entries")
+    else:
+        entries = plan
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"mixed-aqlm-group plan must contain a non-empty entries list: {plan_path}")
+    return entries
+
+
+def _load_mixed_aqlm_group_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -> Any:
+    base_name = _resolve_model_path(spec["base"])
+    donor_name = _resolve_model_path(spec["donor"])
+    entries = _load_group_plan(spec["plan"])
+
+    base_model = _load_plain_model(base_name, model_kwargs)
+    donor_model = _load_plain_model(donor_name, model_kwargs)
+    base_layers = _transformer_layers(base_model)
+    donor_layers = _transformer_layers(donor_model)
+
+    applied: list[dict[str, Any]] = []
+    for entry in entries:
+        layer = int(entry["layer"])
+        module_name = str(entry["module"])
+        if layer < 0 or layer >= len(base_layers):
+            raise ValueError(f"Layer index {layer} out of range 0..{len(base_layers) - 1}")
+        base_module = _get_nested_module(base_layers[layer], module_name)
+        donor_module = _get_nested_module(donor_layers[layer], module_name)
+        out_features = int(getattr(base_module, "out_features"))
+        channels = _channels_from_group_entry(entry, out_features)
+        _set_nested_module(
+            base_layers[layer],
+            module_name,
+            OutputChannelGroupMixedLinear(base_module, donor_module, channels),
+        )
+        applied.append(
+            {
+                "layer": layer,
+                "module": module_name,
+                "num_channels": len(channels),
+                "out_features": out_features,
+            }
+        )
+
+    base_model.config.codesensiquant_mixed_aqlm_group = {
+        "base": spec["base"],
+        "donor": spec["donor"],
+        "plan": spec["plan"],
+        "applied": applied,
+        "strategy": "restore_output_channel_groups_from_donor",
+    }
+
+    _cleanup_donor_model(donor_model)
+    return base_model
+
+
 def load_model_and_tokenizer_from_config(
     cfg: dict[str, Any],
     dtypes: dict[str, Any],
@@ -345,8 +503,13 @@ def load_model_and_tokenizer_from_config(
     mixed_aqlm_spec = (
         parse_mixed_aqlm_spec(model_name) if is_mixed_aqlm_spec(model_name) else None
     )
-    if mixed_spec is not None and mixed_aqlm_spec is not None:
-        raise ValueError("A model spec cannot be both mixed-gptq and mixed-aqlm")
+    mixed_aqlm_group_spec = (
+        parse_mixed_aqlm_group_spec(model_name)
+        if is_mixed_aqlm_group_spec(model_name)
+        else None
+    )
+    if sum(x is not None for x in (mixed_spec, mixed_aqlm_spec, mixed_aqlm_group_spec)) > 1:
+        raise ValueError("A model spec cannot use more than one mixed model prefix")
     vptq_checkpoint = (
         parse_vptq_spec(model_name) if is_vptq_spec(model_name) else None
     )
@@ -355,6 +518,8 @@ def load_model_and_tokenizer_from_config(
         if mixed_spec
         else mixed_aqlm_spec["tokenizer"]
         if mixed_aqlm_spec
+        else mixed_aqlm_group_spec["tokenizer"]
+        if mixed_aqlm_group_spec
         else vptq_checkpoint
         if vptq_checkpoint
         else model_name
@@ -376,8 +541,13 @@ def load_model_and_tokenizer_from_config(
     }
     quantization_config = build_quantization_config(cfg)
     if quantization_config is not None:
-        if mixed_spec is not None or mixed_aqlm_spec is not None or vptq_checkpoint is not None:
-            raise ValueError("mixed-gptq, mixed-aqlm, and vptq specs must use quantization.type=none")
+        if (
+            mixed_spec is not None
+            or mixed_aqlm_spec is not None
+            or mixed_aqlm_group_spec is not None
+            or vptq_checkpoint is not None
+        ):
+            raise ValueError("mixed and vptq specs must use quantization.type=none")
         model_kwargs["quantization_config"] = quantization_config
 
     if vptq_checkpoint is not None:
@@ -386,6 +556,8 @@ def load_model_and_tokenizer_from_config(
         model = _load_mixed_gptq_model(mixed_spec, model_kwargs)
     elif mixed_aqlm_spec is not None:
         model = _load_mixed_aqlm_model(mixed_aqlm_spec, model_kwargs)
+    elif mixed_aqlm_group_spec is not None:
+        model = _load_mixed_aqlm_group_model(mixed_aqlm_group_spec, model_kwargs)
     else:
         model = _load_plain_model(_resolve_model_path(model_name), model_kwargs)
 

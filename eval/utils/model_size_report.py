@@ -18,9 +18,11 @@ from safetensors import safe_open
 from transformers import AutoConfig, AutoModelForCausalLM
 
 from model_loading import (
+    is_mixed_aqlm_group_spec,
     is_mixed_aqlm_spec,
     is_mixed_gptq_spec,
     is_vptq_spec,
+    parse_mixed_aqlm_group_spec,
     load_model_and_tokenizer_from_config,
     parse_mixed_aqlm_spec,
     parse_mixed_gptq_spec,
@@ -186,6 +188,11 @@ def should_include_run(run_name: str, patterns: list[str]) -> bool:
 
 def is_local_model(model: str) -> bool:
     return Path(model).expanduser().exists()
+
+
+def resolve_local_path_for_report(path: str) -> str:
+    local_path = Path(path).expanduser()
+    return str(local_path) if local_path.exists() else path
 
 
 def is_weight_file(filename: str) -> bool:
@@ -404,6 +411,67 @@ def mixed_aqlm_checkpoint_bytes(
     return mixed_checkpoint_bytes(spec, caches, "mixed_aqlm")
 
 
+def _load_group_plan_entries(plan_path: str) -> list[dict[str, Any]]:
+    path = Path(plan_path)
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8") as f:
+        plan = json.load(f)
+    entries = plan.get("entries") if isinstance(plan, dict) else plan
+    return entries if isinstance(entries, list) else []
+
+
+def mixed_aqlm_group_checkpoint_bytes(
+    spec: dict[str, Any],
+    caches: dict[str, Any],
+) -> tuple[int | None, str]:
+    base = spec["base"]
+    donor = spec["donor"]
+    if not is_local_model(base) or not is_local_model(donor):
+        return None, "mixed_aqlm_group_remote_unavailable"
+
+    base_total = cached_local_weight_bytes(base, caches)
+    if base_total is None:
+        return None, "mixed_aqlm_group_base_weight_unavailable"
+    base_modules = cached_layer_module_bytes(base, caches)
+    donor_modules = cached_layer_module_bytes(donor, caches)
+    if base_modules is None or donor_modules is None:
+        return None, "mixed_aqlm_group_module_tensor_unavailable"
+
+    entries = _load_group_plan_entries(resolve_local_path_for_report(spec["plan"]))
+    if not entries:
+        return None, "mixed_aqlm_group_plan_unavailable"
+
+    total = float(base_total)
+    try:
+        for entry in entries:
+            layer = int(entry["layer"])
+            module = str(entry["module"])
+            module_key = (layer, module)
+            base_bytes = base_modules[module_key]
+            donor_bytes = donor_modules[module_key]
+            out_features = int(entry.get("out_features") or 0)
+            if out_features <= 0:
+                group_size = int(entry["group_size"])
+                max_group = max(int(group) for group in entry.get("groups", []))
+                out_features = (max_group + 1) * group_size
+            selected_channels = 0
+            if "channels" in entry:
+                selected_channels = len(set(int(channel) for channel in entry["channels"]))
+            else:
+                group_size = int(entry["group_size"])
+                for group in entry.get("groups", []):
+                    start = int(group) * group_size
+                    end = min(start + group_size, out_features)
+                    selected_channels += max(end - start, 0)
+            fraction = min(max(selected_channels / max(out_features, 1), 0.0), 1.0)
+            total += (donor_bytes - base_bytes) * fraction
+    except (KeyError, ValueError, TypeError) as exc:
+        return None, f"mixed_aqlm_group_plan_error_{type(exc).__name__}"
+
+    return int(total), "mixed_aqlm_group_checkpoint_size_estimate"
+
+
 def remote_weight_bytes(model_id: str) -> int | None:
     api = HfApi(endpoint=os.environ.get("HF_ENDPOINT"))
     info = api.model_info(model_id, files_metadata=True)
@@ -607,6 +675,7 @@ def measure_runtime_load(
         "local_files_only": local_files_only
         if not is_mixed_gptq_spec(spec["model"])
         and not is_mixed_aqlm_spec(spec["model"])
+        and not is_mixed_aqlm_group_spec(spec["model"])
         and not is_vptq_spec(spec["model"])
         and not is_local_model(spec["model"])
         else False,
@@ -619,10 +688,11 @@ def measure_runtime_load(
     if (
         is_mixed_gptq_spec(spec["model"])
         or is_mixed_aqlm_spec(spec["model"])
+        or is_mixed_aqlm_group_spec(spec["model"])
         or is_vptq_spec(spec["model"])
     ):
         if spec["quantization"].lower() != "none":
-            raise ValueError("mixed-gptq, mixed-aqlm, and vptq specs must use quantization=none")
+            raise ValueError("mixed and vptq specs must use quantization=none")
 
         cfg = {
             "model": {
@@ -695,12 +765,17 @@ def report_one(
     model = spec["model"]
     mixed_spec = parse_mixed_gptq_spec(model) if is_mixed_gptq_spec(model) else None
     mixed_aqlm_spec = parse_mixed_aqlm_spec(model) if is_mixed_aqlm_spec(model) else None
-    mixed_any_spec = mixed_spec or mixed_aqlm_spec
+    mixed_aqlm_group_spec = (
+        parse_mixed_aqlm_group_spec(model) if is_mixed_aqlm_group_spec(model) else None
+    )
+    mixed_any_spec = mixed_spec or mixed_aqlm_spec or mixed_aqlm_group_spec
     mixed_kind = (
         "mixed_gptq"
         if mixed_spec is not None
         else "mixed_aqlm"
         if mixed_aqlm_spec is not None
+        else "mixed_aqlm_group"
+        if mixed_aqlm_group_spec is not None
         else ""
     )
     vptq_checkpoint = parse_vptq_spec(model) if is_vptq_spec(model) else None
@@ -724,6 +799,11 @@ def report_one(
         checkpoint_bytes, size_source = mixed_gptq_checkpoint_bytes(mixed_spec, caches)
     elif mixed_aqlm_spec is not None:
         checkpoint_bytes, size_source = mixed_aqlm_checkpoint_bytes(mixed_aqlm_spec, caches)
+    elif mixed_aqlm_group_spec is not None:
+        checkpoint_bytes, size_source = mixed_aqlm_group_checkpoint_bytes(
+            mixed_aqlm_group_spec,
+            caches,
+        )
     elif is_local_model(inspection_model):
         checkpoint_bytes = cached_local_weight_bytes(inspection_model, caches)
         size_source = "local_files"
@@ -773,8 +853,8 @@ def report_one(
         )
         if mixed_any_spec is not None
         else "",
-        "mixed_layers": ",".join(str(x) for x in mixed_any_spec["layers"])
-        if mixed_any_spec is not None
+        "mixed_layers": ",".join(str(x) for x in mixed_any_spec.get("layers", []))
+        if mixed_any_spec is not None and mixed_any_spec.get("layers") is not None
         else "",
         "mixed_modules": ",".join(
             dict.fromkeys(
@@ -789,6 +869,9 @@ def report_one(
         "mixed_gptq_donor": mixed_spec["donor"] if mixed_spec is not None else "",
         "mixed_gptq_layers": ",".join(str(x) for x in mixed_spec["layers"])
         if mixed_spec is not None
+        else "",
+        "mixed_group_plan": mixed_aqlm_group_spec["plan"]
+        if mixed_aqlm_group_spec is not None
         else "",
         "params": params,
         "params_b": params / 1e9,
@@ -836,6 +919,7 @@ def write_csv(path: str | Path, rows: list[dict[str, Any]]) -> None:
         "mixed_gptq_base",
         "mixed_gptq_donor",
         "mixed_gptq_layers",
+        "mixed_group_plan",
         "params",
         "params_b",
         "nominal_bits",
@@ -923,6 +1007,7 @@ def error_row(spec: dict[str, str], exc: Exception) -> dict[str, Any]:
         "mixed_gptq_base": "",
         "mixed_gptq_donor": "",
         "mixed_gptq_layers": "",
+        "mixed_group_plan": "",
         "params": None,
         "params_b": None,
         "nominal_bits": None,
