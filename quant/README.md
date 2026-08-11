@@ -9,6 +9,8 @@ CodeSensiQuant.  The current SOTA-style baseline set is:
 - AWQ: llm-awq search + real quantization, converted to a local HF AWQ directory.
 - SpQR: official SpQR quantization, converted to a dense dequantized HF checkpoint for evaluation.
 - QuIP: local Qwen2 adapter for QuIP LDLQ, saved as dense dequantized HF checkpoints for evaluation.
+- AQLM mixed: runtime oracle layer/module mixing between local AQLM 1bit and
+  2bit HF checkpoints for code-sensitive allocation experiments.
 
 Unless noted otherwise, the main model is:
 
@@ -99,6 +101,26 @@ Do not use dense checkpoint size for SpQR and QuIP dequantized evaluation
 checkpoints.  Those checkpoints are intentionally saved as normal fp16
 safetensors so that the existing evaluator can load them reliably.  Report
 their algorithmic BPW instead.
+
+AQLM mixed profiles are also special.  They are runtime oracle experiments that
+load a 1bit base checkpoint and a 2bit donor checkpoint, then replace selected
+layers or modules during evaluation.  `model_size_report.py` reports an
+effective BPW estimate for the ideal mixed checkpoint; the value is suitable for
+research comparison, but it is not yet a single packed artifact size.
+
+Current Qwen2.5-Coder-14B-Instruct AQLM mixed representative points:
+
+```text
+AQLM 1bit baseline:                                      2.5853 BPW / 11.84 WT
+AQLM 2bit baseline:                                      3.6699 BPW / 75.39 WT
+near-1bit, L24-L32 v_proj -> 2bit:                       2.5937 BPW / 14.75 WT
+mid-BPW, L20-L40 all-linear + L16-L19,L41-L44 MLP+V:     3.1959 BPW / 63.55 WT
+high-mid, L20-L40 all-linear + L13-L19,L41-L47 MLP+V:    3.2978 BPW / 68.95 WT
+near-2bit, L10-L47 all-linear + L0-L9 V+O:               3.4767 BPW / 75.08 WT
+```
+
+The near-2bit point is the current strongest tradeoff: it is within 3/963 tasks
+of AQLM 2bit while reducing BPW from 3.6699 to 3.4767.
 
 For current QuIP dense-dequantized checkpoints on Qwen2.5-Coder-14B-Instruct,
 the effective full-model BPW is:

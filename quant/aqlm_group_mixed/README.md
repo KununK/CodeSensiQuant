@@ -19,6 +19,14 @@ packed storage format.  Use it to test whether score-selected groups beat
 same-budget random or low-score controls before implementing a real PTQ packing
 method.
 
+Current result status: group-level selection is not the main result.  On
+Qwen2.5-Coder-14B-Instruct, score-selected output groups did not reliably beat
+the best layer/module mixed-AQLM profile, and random controls were sometimes
+competitive.  This is useful negative evidence: simple activation-delta or
+weight-error scores do not yet replace code-task-sensitive layer/module
+selection.  The current main line is to turn the stronger layer/module oracle
+profiles into an automatic code-sensitive selector.
+
 Use global selection to spend the whole group budget on the highest scoring
 groups across all modules:
 
