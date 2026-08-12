@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import json
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -133,26 +134,30 @@ def parse_mixed_aqlm_spec(model_name: str) -> dict[str, Any]:
         raise ValueError(f"mixed-aqlm spec missing required fields: {sorted(missing)}")
 
     replacements: list[dict[str, Any]] = []
-    if "donor" in fields or "layers" in fields:
-        missing_default = {"donor", "layers"} - set(fields)
-        if missing_default:
-            raise ValueError(
-                f"mixed-aqlm default replacement missing required fields: {sorted(missing_default)}"
-            )
-        modules = parse_module_list(fields.get("modules", ""))
-        replacements.append(
-            {
-                "label": fields.get("label", "donor"),
-                "donor": fields["donor"],
-                "layers": parse_layer_list(fields["layers"]),
-                "modules": modules,
-            }
-        )
 
-    for suffix in ("2", "4"):
-        donor_key = f"donor{suffix}"
-        layers_key = f"layers{suffix}"
-        modules_key = f"modules{suffix}"
+    suffixes: list[str] = []
+    if "donor" in fields or "layers" in fields:
+        suffixes.append("")
+    numbered_suffix_set: set[str] = set()
+    for key in fields:
+        for prefix in ("donor", "layers"):
+            match = re.fullmatch(rf"{prefix}(\d+)", key)
+            if match:
+                numbered_suffix_set.add(match.group(1))
+    numbered_suffixes = sorted(numbered_suffix_set, key=int)
+    suffixes.extend(numbered_suffixes)
+
+    for suffix in suffixes:
+        if suffix == "":
+            donor_key = "donor"
+            layers_key = "layers"
+            modules_key = "modules"
+            label = fields.get("label", "donor")
+        else:
+            donor_key = f"donor{suffix}"
+            layers_key = f"layers{suffix}"
+            modules_key = f"modules{suffix}"
+            label = suffix
         if donor_key not in fields and layers_key not in fields:
             continue
         missing_replacement = {donor_key, layers_key} - set(fields)
@@ -163,7 +168,7 @@ def parse_mixed_aqlm_spec(model_name: str) -> dict[str, Any]:
         modules = parse_module_list(fields.get(modules_key, fields.get("modules", "")))
         replacements.append(
             {
-                "label": suffix,
+                "label": label,
                 "donor": fields[donor_key],
                 "layers": parse_layer_list(fields[layers_key]),
                 "modules": modules,
@@ -172,7 +177,7 @@ def parse_mixed_aqlm_spec(model_name: str) -> dict[str, Any]:
 
     if not replacements:
         raise ValueError(
-            "mixed-aqlm spec must include donor/layers or donor2/layers2 and/or donor4/layers4"
+            "mixed-aqlm spec must include donor/layers or donorN/layersN replacement fields"
         )
 
     union_layers = sorted({layer for item in replacements for layer in item["layers"]})
@@ -357,6 +362,45 @@ def _cleanup_donor_model(donor_model: Any) -> None:
         torch.cuda.empty_cache()
 
 
+def _module_paths_overlap(left: str, right: str) -> bool:
+    return left == right or left.startswith(f"{right}.") or right.startswith(f"{left}.")
+
+
+def _has_cross_donor_replacement_overlap(
+    resolved_replacements: list[tuple[str, dict[str, Any]]],
+) -> bool:
+    full_layer_donor: dict[int, str] = {}
+    module_donors_by_layer: dict[int, list[tuple[str, str]]] = {}
+
+    for donor_name, replacement in resolved_replacements:
+        modules = replacement.get("modules")
+        for layer in replacement["layers"]:
+            if modules is None:
+                previous_full_donor = full_layer_donor.get(layer)
+                if previous_full_donor is not None and previous_full_donor != donor_name:
+                    return True
+                for _, previous_module_donor in module_donors_by_layer.get(layer, []):
+                    if previous_module_donor != donor_name:
+                        return True
+                full_layer_donor[layer] = donor_name
+                continue
+
+            previous_full_donor = full_layer_donor.get(layer)
+            if previous_full_donor is not None and previous_full_donor != donor_name:
+                return True
+            layer_module_donors = module_donors_by_layer.setdefault(layer, [])
+            for module_name in modules:
+                for previous_module_name, previous_module_donor in layer_module_donors:
+                    if (
+                        previous_module_donor != donor_name
+                        and _module_paths_overlap(module_name, previous_module_name)
+                    ):
+                        return True
+                layer_module_donors.append((module_name, donor_name))
+
+    return False
+
+
 def _load_mixed_gptq_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -> Any:
     base_name = _resolve_model_path(spec["base"])
     donor_name = _resolve_model_path(spec["donor"])
@@ -383,23 +427,46 @@ def _load_mixed_aqlm_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -
     base_name = _resolve_model_path(spec["base"])
 
     base_model = _load_plain_model(base_name, model_kwargs)
-    for replacement in spec["replacements"]:
-        donor_name = _resolve_model_path(replacement["donor"])
-        donor_model = _load_plain_model(donor_name, model_kwargs)
-        _restore_transformer_blocks(
-            base_model,
-            donor_model,
-            replacement["layers"],
-            replacement.get("modules"),
-        )
-        _cleanup_donor_model(donor_model)
+
+    strategy = "restore_transformer_blocks_or_modules_from_grouped_donors"
+    resolved_replacements = [
+        (_resolve_model_path(replacement["donor"]), replacement)
+        for replacement in spec["replacements"]
+    ]
+
+    if _has_cross_donor_replacement_overlap(resolved_replacements):
+        strategy = "restore_transformer_blocks_or_modules_from_sequential_donors"
+        for donor_name, replacement in resolved_replacements:
+            donor_model = _load_plain_model(donor_name, model_kwargs)
+            _restore_transformer_blocks(
+                base_model,
+                donor_model,
+                replacement["layers"],
+                replacement.get("modules"),
+            )
+            _cleanup_donor_model(donor_model)
+    else:
+        replacements_by_donor: dict[str, list[dict[str, Any]]] = {}
+        for donor_name, replacement in resolved_replacements:
+            replacements_by_donor.setdefault(donor_name, []).append(replacement)
+
+        for donor_name, replacements in replacements_by_donor.items():
+            donor_model = _load_plain_model(donor_name, model_kwargs)
+            for replacement in replacements:
+                _restore_transformer_blocks(
+                    base_model,
+                    donor_model,
+                    replacement["layers"],
+                    replacement.get("modules"),
+                )
+            _cleanup_donor_model(donor_model)
 
     base_model.config.codesensiquant_mixed_aqlm = {
         "base": spec["base"],
         "donor": spec["donor"],
         "layers": spec["layers"],
         "replacements": spec["replacements"],
-        "strategy": "restore_transformer_blocks_or_modules_from_donor",
+        "strategy": strategy,
     }
 
     return base_model

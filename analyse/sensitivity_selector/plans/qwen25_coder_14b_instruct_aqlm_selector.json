@@ -1,0 +1,931 @@
+{
+  "policy": "code_sensitive_v1",
+  "base_dir": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+  "donor_dir": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf",
+  "tokenizer_dir": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+  "params": 14769689600,
+  "targets": [
+    2.6,
+    3.2,
+    3.3,
+    3.48
+  ],
+  "selected": [
+    {
+      "name": "near1bit-l24-l32-v-2bit",
+      "family": "near-1bit",
+      "description": "Restore self_attn.v_proj in L24-L32.",
+      "expected_wt": 14.75,
+      "checkpoint_bytes": 4788604112,
+      "checkpoint_gib": 4.459735110402107,
+      "bpw": 2.593746648270794,
+      "replacements": [
+        {
+          "layers": [
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32
+          ],
+          "modules": [
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=24-32;modules=self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+      "target_bpw": 2.6
+    },
+    {
+      "name": "midbpw-l20-l40-all-linear-l16-l19-l41-l44-mlp-v",
+      "family": "mid-BPW",
+      "description": "Restore L20-L40 all-linear plus L16-L19,L41-L44 MLP+V.",
+      "expected_wt": 63.55,
+      "checkpoint_bytes": 5900381392,
+      "checkpoint_gib": 5.495158389210701,
+      "bpw": 3.1959406334443208,
+      "replacements": [
+        {
+          "layers": [
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40
+          ],
+          "modules": [
+            "self_attn.q_proj",
+            "self_attn.k_proj",
+            "self_attn.v_proj",
+            "self_attn.o_proj",
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj"
+          ]
+        },
+        {
+          "layers": [
+            16,
+            17,
+            18,
+            19,
+            41,
+            42,
+            43,
+            44
+          ],
+          "modules": [
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj",
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=20-40;modules=self_attn.q_proj,self_attn.k_proj,self_attn.v_proj,self_attn.o_proj,mlp.gate_proj,mlp.up_proj,mlp.down_proj;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers2=16-19,41-44;modules2=mlp.gate_proj,mlp.up_proj,mlp.down_proj,self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+      "target_bpw": 3.2
+    },
+    {
+      "name": "highmid-l20-l40-all-linear-l13-l19-l41-l47-mlp-v",
+      "family": "high-mid",
+      "description": "Restore L20-L40 all-linear plus L13-L19,L41-L47 MLP+V.",
+      "expected_wt": 68.95,
+      "checkpoint_bytes": 6088633552,
+      "checkpoint_gib": 5.670481875538826,
+      "bpw": 3.297907385677218,
+      "replacements": [
+        {
+          "layers": [
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40
+          ],
+          "modules": [
+            "self_attn.q_proj",
+            "self_attn.k_proj",
+            "self_attn.v_proj",
+            "self_attn.o_proj",
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj"
+          ]
+        },
+        {
+          "layers": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": [
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj",
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=20-40;modules=self_attn.q_proj,self_attn.k_proj,self_attn.v_proj,self_attn.o_proj,mlp.gate_proj,mlp.up_proj,mlp.down_proj;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers2=13-19,41-47;modules2=mlp.gate_proj,mlp.up_proj,mlp.down_proj,self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+      "target_bpw": 3.3
+    },
+    {
+      "name": "near2bit-l10-l47-l0-l9-v-o",
+      "family": "near-2bit",
+      "description": "Restore full L10-L47 plus L0-L9 v_proj,o_proj.",
+      "expected_wt": 75.08,
+      "checkpoint_bytes": 6418791632,
+      "checkpoint_gib": 5.977965548634529,
+      "bpw": 3.476737456689679,
+      "replacements": [
+        {
+          "layers": [
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": []
+        },
+        {
+          "layers": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "modules": [
+            "self_attn.v_proj",
+            "self_attn.o_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=10-47;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers2=0-9;modules2=self_attn.v_proj,self_attn.o_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+      "target_bpw": 3.48
+    }
+  ],
+  "candidate_pool": [
+    {
+      "name": "aqlm-1bit-base",
+      "family": "baseline",
+      "description": "AQLM 1bit base, no 2bit restore.",
+      "expected_wt": 11.84,
+      "checkpoint_bytes": 4773305552,
+      "checkpoint_gib": 4.445487216114998,
+      "bpw": 2.585460185703564,
+      "replacements": [],
+      "model": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near1bit-l25-l29-v-2bit",
+      "family": "near-1bit",
+      "description": "Restore self_attn.v_proj in L25-L29.",
+      "expected_wt": 13.19,
+      "checkpoint_bytes": 4781804752,
+      "checkpoint_gib": 4.45340271294117,
+      "bpw": 2.5900637760186918,
+      "replacements": [
+        {
+          "layers": [
+            25,
+            26,
+            27,
+            28,
+            29
+          ],
+          "modules": [
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=25-29;modules=self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near1bit-l24-l32-v-2bit",
+      "family": "near-1bit",
+      "description": "Restore self_attn.v_proj in L24-L32.",
+      "expected_wt": 14.75,
+      "checkpoint_bytes": 4788604112,
+      "checkpoint_gib": 4.459735110402107,
+      "bpw": 2.593746648270794,
+      "replacements": [
+        {
+          "layers": [
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32
+          ],
+          "modules": [
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=24-32;modules=self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near1bit-l20-l40-v-2bit",
+      "family": "near-1bit",
+      "description": "Restore self_attn.v_proj in L20-L40.",
+      "expected_wt": 16.51,
+      "checkpoint_bytes": 4809002192,
+      "checkpoint_gib": 4.47873230278492,
+      "bpw": 2.6047952650271,
+      "replacements": [
+        {
+          "layers": [
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40
+          ],
+          "modules": [
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=20-40;modules=self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near1bit-l16-l44-v-2bit",
+      "family": "near-1bit",
+      "description": "Restore self_attn.v_proj in L16-L44.",
+      "expected_wt": 17.96,
+      "checkpoint_bytes": 4822600912,
+      "checkpoint_gib": 4.491397097706795,
+      "bpw": 2.6121610095313037,
+      "replacements": [
+        {
+          "layers": [
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44
+          ],
+          "modules": [
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=16-44;modules=self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "midbpw-l20-l40-all-linear-l16-l19-l41-l44-mlp-v",
+      "family": "mid-BPW",
+      "description": "Restore L20-L40 all-linear plus L16-L19,L41-L44 MLP+V.",
+      "expected_wt": 63.55,
+      "checkpoint_bytes": 5900381392,
+      "checkpoint_gib": 5.495158389210701,
+      "bpw": 3.1959406334443208,
+      "replacements": [
+        {
+          "layers": [
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40
+          ],
+          "modules": [
+            "self_attn.q_proj",
+            "self_attn.k_proj",
+            "self_attn.v_proj",
+            "self_attn.o_proj",
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj"
+          ]
+        },
+        {
+          "layers": [
+            16,
+            17,
+            18,
+            19,
+            41,
+            42,
+            43,
+            44
+          ],
+          "modules": [
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj",
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=20-40;modules=self_attn.q_proj,self_attn.k_proj,self_attn.v_proj,self_attn.o_proj,mlp.gate_proj,mlp.up_proj,mlp.down_proj;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers2=16-19,41-44;modules2=mlp.gate_proj,mlp.up_proj,mlp.down_proj,self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "highmid-l20-l40-all-linear-l13-l19-l41-l47-mlp-v",
+      "family": "high-mid",
+      "description": "Restore L20-L40 all-linear plus L13-L19,L41-L47 MLP+V.",
+      "expected_wt": 68.95,
+      "checkpoint_bytes": 6088633552,
+      "checkpoint_gib": 5.670481875538826,
+      "bpw": 3.297907385677218,
+      "replacements": [
+        {
+          "layers": [
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40
+          ],
+          "modules": [
+            "self_attn.q_proj",
+            "self_attn.k_proj",
+            "self_attn.v_proj",
+            "self_attn.o_proj",
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj"
+          ]
+        },
+        {
+          "layers": [
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": [
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj",
+            "self_attn.v_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=20-40;modules=self_attn.q_proj,self_attn.k_proj,self_attn.v_proj,self_attn.o_proj,mlp.gate_proj,mlp.up_proj,mlp.down_proj;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers2=13-19,41-47;modules2=mlp.gate_proj,mlp.up_proj,mlp.down_proj,self_attn.v_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "highmid-l18-l43-all-linear-l14-l17-l44-l47-mlp-v-o",
+      "family": "high-mid",
+      "description": "Restore L18-L43 all-linear plus L14-L17,L44-L47 MLP+V+O.",
+      "expected_wt": 68.95,
+      "checkpoint_bytes": 6143540432,
+      "checkpoint_gib": 5.721617892384529,
+      "bpw": 3.327647688411813,
+      "replacements": [
+        {
+          "layers": [
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43
+          ],
+          "modules": [
+            "self_attn.q_proj",
+            "self_attn.k_proj",
+            "self_attn.v_proj",
+            "self_attn.o_proj",
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj"
+          ]
+        },
+        {
+          "layers": [
+            14,
+            15,
+            16,
+            17,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": [
+            "mlp.gate_proj",
+            "mlp.up_proj",
+            "mlp.down_proj",
+            "self_attn.v_proj",
+            "self_attn.o_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=18-43;modules=self_attn.q_proj,self_attn.k_proj,self_attn.v_proj,self_attn.o_proj,mlp.gate_proj,mlp.up_proj,mlp.down_proj;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers2=14-17,44-47;modules2=mlp.gate_proj,mlp.up_proj,mlp.down_proj,self_attn.v_proj,self_attn.o_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near2bit-l10-l47-2bit",
+      "family": "near-2bit",
+      "description": "Restore full transformer blocks L10-L47.",
+      "expected_wt": 73.62,
+      "checkpoint_bytes": 6358580432,
+      "checkpoint_gib": 5.921889498829842,
+      "bpw": 3.444124069878896,
+      "replacements": [
+        {
+          "layers": [
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": []
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=10-47;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near2bit-l10-l47-l0-l9-o",
+      "family": "near-2bit",
+      "description": "Restore full L10-L47 plus L0-L9 o_proj.",
+      "expected_wt": 73.94,
+      "checkpoint_bytes": 6401793232,
+      "checkpoint_gib": 5.962134554982185,
+      "bpw": 3.4675302760594238,
+      "replacements": [
+        {
+          "layers": [
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": []
+        },
+        {
+          "layers": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "modules": [
+            "self_attn.o_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=10-47;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers2=0-9;modules2=self_attn.o_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near2bit-l10-l47-l0-l9-v-o",
+      "family": "near-2bit",
+      "description": "Restore full L10-L47 plus L0-L9 v_proj,o_proj.",
+      "expected_wt": 75.08,
+      "checkpoint_bytes": 6418791632,
+      "checkpoint_gib": 5.977965548634529,
+      "bpw": 3.476737456689679,
+      "replacements": [
+        {
+          "layers": [
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": []
+        },
+        {
+          "layers": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ],
+          "modules": [
+            "self_attn.v_proj",
+            "self_attn.o_proj"
+          ]
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=10-47;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers2=0-9;modules2=self_attn.v_proj,self_attn.o_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near2bit-l6-l47-2bit",
+      "family": "near-2bit",
+      "description": "Restore full transformer blocks L6-L47.",
+      "expected_wt": 74.14,
+      "checkpoint_bytes": 6525451472,
+      "checkpoint_gib": 6.077300265431404,
+      "bpw": 3.534509741897352,
+      "replacements": [
+        {
+          "layers": [
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": []
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=6-47;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    },
+    {
+      "name": "near2bit-l4-l47-2bit",
+      "family": "near-2bit",
+      "description": "Restore full transformer blocks L4-L47.",
+      "expected_wt": 74.77,
+      "checkpoint_bytes": 6608886992,
+      "checkpoint_gib": 6.155005648732185,
+      "bpw": 3.5797025779065796,
+      "replacements": [
+        {
+          "layers": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47
+          ],
+          "modules": []
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;layers=4-47;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf"
+    }
+  ]
+}
