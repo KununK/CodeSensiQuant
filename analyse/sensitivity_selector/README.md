@@ -59,6 +59,8 @@ baseline_selectors_v1
 
 这些结果说明，恢复后部层是强 baseline，但不能完全解释当前 mixed-bit Pareto 点。有效策略需要同时考虑核心层完整恢复和边缘层模块选择。`random_modules` 结果波动较大，也说明固定 BPW 下随机恢复不能稳定替代代码敏感选择。
 
+后续 `analyse/learnable_selector/` 使用这里生成的 oracle selector plan、ranker plan、baseline selector plan，以及 `analyse/code_probe/` 产出的 probe metrics，训练第一版可学习 module-level selector。当前 learnable selector 已在 Qwen2.5-Coder-14B-Instruct 上完成 4-data 验证：2.5992 BPW / 15.68 WT、3.1995 BPW / 63.45 WT、3.2997 BPW / 69.57 WT、3.4794 BPW / 74.66 WT，整体接近 oracle selector 并优于简单 baseline selector。
+
 生成 selector profile 和 plan：
 
 ```bash
@@ -160,3 +162,52 @@ python analyse/sensitivity_selector/export_labels.py \
 - target 3.48：286 个模块。
 
 注意：生成的 profile 是 runtime oracle mixed-AQLM profile。评测时会同时加载 1bit base 和 2bit donor，并按 selector plan 替换指定层/模块；它还不是已经打包好的单一压缩 checkpoint。
+
+## 连续预算 Ranker Selector
+
+`code_sensitive_v1` 是 anchor selector：它在已经验证过的几个 BPW 档位中选择最优候选。为了支持“滑动显存预算”，新增了连续预算 ranker：
+
+```text
+code_sensitive_priority_ranker_v1
+```
+
+它把当前经验写成 priority list，并按单位成本逐步填充：
+
+- L24-L32 `v_proj`；
+- L20-L40 all-linear；
+- L16-L19,L41-L44 MLP+V；
+- L13-L15,L45-L47 MLP+V；
+- L10-L47 full-layer；
+- L0-L9 V/O。
+
+给定任意 `target_bpw`，ranker 会按优先级和成本生成不超过预算的 mixed-AQLM allocation。
+
+示例：
+
+```bash
+python analyse/sensitivity_selector/select_aqlm_ranker.py \
+  --base-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --donor-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --target-bpw 2.60 \
+  --target-bpw 2.80 \
+  --target-bpw 3.00 \
+  --target-bpw 3.20 \
+  --target-bpw 3.30 \
+  --target-bpw 3.48 \
+  --target-bpw 3.55 \
+  --profile-name qwen25_coder_14b_instruct_aqlm_ranker \
+  --run-prefix qwen25-coder-14b-instruct-aqlm-ranker \
+  --output-profile eval/profiles/sensitivity/qwen25_coder_14b_instruct_aqlm_ranker.sh \
+  --output-plan analyse/sensitivity_selector/plans/qwen25_coder_14b_instruct_aqlm_ranker.json
+```
+
+检查 BPW：
+
+```bash
+CUDA_VISIBLE_DEVICES=2 python eval/utils/model_size_report.py \
+  --profile eval/profiles/sensitivity/qwen25_coder_14b_instruct_aqlm_ranker.sh \
+  --output eval/outputs/model_size/qwen25_coder_14b_instruct_aqlm_ranker.csv \
+  --json-output eval/outputs/model_size/qwen25_coder_14b_instruct_aqlm_ranker.json
+```
+
+探索阶段不建议直接全量 4-data。先挑目标 BPW 附近的少数组合跑 HumanEval+ 或 MBPP，确认是否值得进入完整评测。

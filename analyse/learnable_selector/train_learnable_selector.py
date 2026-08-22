@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+from pathlib import Path
+from typing import Any
+
+import torch
+
+
+MODULE_ROLES = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+MODULE_KINDS = ("attention", "mlp")
+LAYER_BUCKETS = ("early", "early_mid", "late_mid", "late")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train a first-pass learnable mixed-AQLM selector.")
+    parser.add_argument("--table", required=True, help="Training table JSONL from build_training_table.py.")
+    parser.add_argument("--output", required=True, help="Output model JSON.")
+    parser.add_argument("--report", default="", help="Optional training report Markdown.")
+    parser.add_argument("--epochs", type=int, default=1000)
+    parser.add_argument("--lr", type=float, default=0.05)
+    parser.add_argument("--weight-decay", type=float, default=1e-3)
+    parser.add_argument("--seed", type=int, default=0)
+    return parser.parse_args()
+
+
+def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    rows = []
+    with Path(path).open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def bool_float(value: Any) -> float:
+    return 1.0 if bool(value) else 0.0
+
+
+def feature_dict(row: dict[str, Any]) -> dict[str, float]:
+    f = row["features"]
+    result: dict[str, float] = {
+        "target_bpw": float(row["target_bpw"]),
+        "target_budget_bpw": float(f.get("target_budget_bpw", 0.0)),
+        "layer_norm_pos": float(f["layer_norm_pos"]),
+        "module_param_log10": math.log10(max(float(f["module_param_count"]), 1.0)),
+        "module_delta_bpw": float(f.get("module_delta_bpw", 0.0)),
+        "module_delta_mib_log10": math.log10(max(float(f.get("module_delta_mib", 0.0)), 1e-6)),
+        "ranker_selected": bool_float(f.get("ranker_selected", False)),
+        "ranker_priority_norm": float(f.get("ranker_priority_norm", 1.0)),
+        "ranker_min_target_bpw": float(f.get("ranker_min_target_bpw", 0.0)),
+        "ranker_selected_order_norm": float(f.get("ranker_selected_order_norm", 1.0)),
+        "baseline_selected_rate": float(f.get("baseline_selected_rate", 0.0)),
+        "baseline_tail_selected": float(f.get("baseline_tail_selected", 0.0)),
+        "baseline_window_selected": float(f.get("baseline_window_selected", 0.0)),
+        "baseline_naive_selected": float(f.get("baseline_naive_selected", 0.0)),
+        "baseline_random_selected_rate": float(f.get("baseline_random_selected_rate", 0.0)),
+        "probe_lowbit_auc_mean": float(f.get("probe_lowbit_auc_mean", 0.5)),
+        "probe_lowbit_auc_max": float(f.get("probe_lowbit_auc_max", 0.5)),
+        "probe_midbit_auc_mean": float(f.get("probe_midbit_auc_mean", 0.5)),
+        "probe_midbit_auc_max": float(f.get("probe_midbit_auc_max", 0.5)),
+        "probe_best_layer_count": float(f.get("probe_best_layer_count", 0.0)),
+    }
+    for name in (
+        "is_early_layer",
+        "is_left_edge",
+        "is_core",
+        "is_core_left",
+        "is_core_mid",
+        "is_core_right",
+        "is_right_edge",
+        "is_q_proj",
+        "is_k_proj",
+        "is_v_proj",
+        "is_o_proj",
+        "is_gate_proj",
+        "is_up_proj",
+        "is_down_proj",
+    ):
+        result[name] = bool_float(f.get(name, False))
+    for role in MODULE_ROLES:
+        result[f"module_role={role}"] = 1.0 if f.get("module_role") == role else 0.0
+    for kind in MODULE_KINDS:
+        result[f"module_kind={kind}"] = 1.0 if f.get("module_kind") == kind else 0.0
+    for bucket in LAYER_BUCKETS:
+        result[f"layer_bucket={bucket}"] = 1.0 if f.get("layer_bucket") == bucket else 0.0
+    return result
+
+
+def build_matrix(rows: list[dict[str, Any]]) -> tuple[torch.Tensor, torch.Tensor, list[str]]:
+    dicts = [feature_dict(row) for row in rows]
+    feature_names = sorted({name for item in dicts for name in item})
+    x = torch.tensor([[item.get(name, 0.0) for name in feature_names] for item in dicts], dtype=torch.float32)
+    y = torch.tensor([1.0 if row["selected"] else 0.0 for row in rows], dtype=torch.float32)
+    return x, y, feature_names
+
+
+def roc_auc(scores: torch.Tensor, labels: torch.Tensor) -> float | None:
+    labels = labels.detach().cpu()
+    scores = scores.detach().cpu()
+    pos = scores[labels == 1]
+    neg = scores[labels == 0]
+    if len(pos) == 0 or len(neg) == 0:
+        return None
+    total = float(len(pos) * len(neg))
+    wins = 0.0
+    for score in pos:
+        wins += float((score > neg).sum().item())
+        wins += 0.5 * float((score == neg).sum().item())
+    return wins / total
+
+
+def metrics(scores: torch.Tensor, labels: torch.Tensor) -> dict[str, Any]:
+    pred = (scores >= 0.5).to(labels.dtype)
+    pos_rate = float(labels.mean().item()) if len(labels) else 0.0
+    return {
+        "auc": roc_auc(scores, labels),
+        "accuracy": float((pred == labels).float().mean().item()) if len(labels) else None,
+        "majority_accuracy": max(pos_rate, 1.0 - pos_rate),
+        "positive_rate": pos_rate,
+        "num_samples": int(len(labels)),
+        "num_positive": int(labels.sum().item()),
+    }
+
+
+def train_model(x: torch.Tensor, y: torch.Tensor, args: argparse.Namespace) -> tuple[dict[str, Any], torch.Tensor]:
+    mean = x.mean(dim=0, keepdim=True)
+    std = x.std(dim=0, keepdim=True).clamp(min=1e-6)
+    x_norm = (x - mean) / std
+    model = torch.nn.Linear(x.shape[1], 1)
+    pos = float((y == 1).sum().item())
+    neg = float((y == 0).sum().item())
+    loss_fn = torch.nn.BCEWithLogitsLoss(pos_weight=torch.tensor([neg / max(pos, 1.0)]))
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    for _ in range(args.epochs):
+        optimizer.zero_grad(set_to_none=True)
+        loss = loss_fn(model(x_norm).squeeze(-1), y)
+        loss.backward()
+        optimizer.step()
+    with torch.no_grad():
+        scores = torch.sigmoid(model(x_norm).squeeze(-1))
+    state = {
+        "weight": model.weight.detach().cpu().squeeze(0).tolist(),
+        "bias": float(model.bias.detach().cpu().item()),
+        "mean": mean.squeeze(0).tolist(),
+        "std": std.squeeze(0).tolist(),
+    }
+    return state, scores
+
+
+def leave_one_target_metrics(
+    rows: list[dict[str, Any]],
+    x: torch.Tensor,
+    y: torch.Tensor,
+    args: argparse.Namespace,
+) -> list[dict[str, Any]]:
+    result = []
+    targets = sorted({float(row["target_bpw"]) for row in rows})
+    for target in targets:
+        train_idx = torch.tensor(
+            [idx for idx, row in enumerate(rows) if float(row["target_bpw"]) != target],
+            dtype=torch.long,
+        )
+        test_idx = torch.tensor(
+            [idx for idx, row in enumerate(rows) if float(row["target_bpw"]) == target],
+            dtype=torch.long,
+        )
+        state, _ = train_model(x[train_idx], y[train_idx], args)
+        weight = torch.tensor(state["weight"], dtype=torch.float32)
+        bias = torch.tensor(state["bias"], dtype=torch.float32)
+        mean = torch.tensor(state["mean"], dtype=torch.float32)
+        std = torch.tensor(state["std"], dtype=torch.float32)
+        with torch.no_grad():
+            scores = torch.sigmoid(((x[test_idx] - mean) / std) @ weight + bias)
+        item = metrics(scores, y[test_idx])
+        item["target_bpw"] = target
+        result.append(item)
+    return result
+
+
+def write_report(path: str | Path, output: dict[str, Any]) -> None:
+    lines = [
+        "# Learnable Selector Training Report",
+        "",
+        f"- Table: `{output['table']}`",
+        f"- Rows: {output['num_rows']}",
+        f"- Features: {len(output['feature_names'])}",
+        f"- Train AUC: {output['train_metrics']['auc']:.4f}",
+        f"- Train accuracy: {output['train_metrics']['accuracy']:.4f}",
+        "",
+        "| Held-out Target BPW | AUC | Accuracy | Majority Acc. | Pos. Rate | N | Pos. |",
+        "|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in output["leave_one_target_metrics"]:
+        auc = "NA" if row["auc"] is None else f"{row['auc']:.4f}"
+        lines.append(
+            f"| {row['target_bpw']:.4f} | {auc} | {row['accuracy']:.4f} | "
+            f"{row['majority_accuracy']:.4f} | {row['positive_rate']:.4f} | "
+            f"{row['num_samples']} | {row['num_positive']} |"
+        )
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main() -> None:
+    args = parse_args()
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    rows = read_jsonl(args.table)
+    x, y, feature_names = build_matrix(rows)
+    state, train_scores = train_model(x, y, args)
+    output = {
+        "kind": "learnable_selector_logreg_v1",
+        "table": args.table,
+        "feature_names": feature_names,
+        "state": state,
+        "train_metrics": metrics(train_scores, y),
+        "leave_one_target_metrics": leave_one_target_metrics(rows, x, y, args),
+        "num_rows": len(rows),
+        "num_positive": int(y.sum().item()),
+        "seed": args.seed,
+    }
+    output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if args.report:
+        write_report(args.report, output)
+    train_auc = output["train_metrics"]["auc"]
+    print(f"Wrote learnable selector model: {output_path}")
+    print(f"rows={len(rows)} positives={output['num_positive']} train_auc={train_auc:.4f}")
+    if args.report:
+        print(f"Wrote training report: {args.report}")
+
+
+if __name__ == "__main__":
+    main()
