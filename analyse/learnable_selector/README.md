@@ -9,6 +9,7 @@
 - `build_training_table.py`：生成统一 layer/module 级训练表。
 - `train_learnable_selector.py`：训练第一版 logistic ranker。
 - `select_aqlm_learnable.py`：给定目标 BPW，按模型分数生成 mixed-AQLM profile。
+- `run_feature_ablation.py`：训练多组特征消融 selector，并生成统一 ablation profile。
 
 ## 1. 生成训练表
 
@@ -84,6 +85,74 @@ CUDA_VISIBLE_DEVICES=2 python eval/utils/model_size_report.py \
   --measure-runtime-load
 ```
 
+## 4. Feature Ablation
+
+feature ablation 用来回答一个关键问题：当前 learnable selector 的效果到底来自 layer/module 结构先验、连续预算 ranker、baseline 对照，还是 hidden-state probe 分数。
+
+默认生成 6 组：
+
+- `structure_only`：预算/成本 + layer/module 结构；
+- `structure_baseline`：结构 + baseline selector 特征；
+- `structure_ranker`：结构 + 连续预算 ranker 特征；
+- `structure_probe`：结构 + hidden-state probe 特征；
+- `structure_ranker_probe`：结构 + ranker + probe；
+- `all_features`：全部特征。
+
+重新生成 ablation 模型、plan 和 profile：
+
+```bash
+python analyse/learnable_selector/run_feature_ablation.py \
+  --table analyse/learnable_selector/tables/qwen25_coder_14b_instruct_aqlm_learnable_selector_train.jsonl \
+  --base-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --donor-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --target-bpw 2.60 \
+  --target-bpw 3.20 \
+  --target-bpw 3.30 \
+  --target-bpw 3.48 \
+  --profile-name qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation \
+  --run-prefix qwen25-coder-14b-instruct-aqlm-learnable-selector-ablation \
+  --output-profile eval/profiles/sensitivity/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.sh \
+  --output-plan analyse/learnable_selector/plans/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.json \
+  --model-dir analyse/learnable_selector/models/feature_ablation \
+  --report-dir analyse/learnable_selector/reports/feature_ablation \
+  --summary analyse/learnable_selector/reports/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.md \
+  --epochs 1000 \
+  --lr 0.05
+```
+
+当前生成的 summary：
+
+```text
+analyse/learnable_selector/reports/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.md
+```
+
+评测 profile：
+
+```bash
+CUDA_VISIBLE_DEVICES=2 \
+MODEL_PROFILE=eval/profiles/sensitivity/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.sh \
+bash eval/batch/run_4data.sh 2>&1 | tee eval/logs/batch/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.log
+```
+
+这个 profile 默认有 24 条 run specs。探索阶段建议先用 `RUN_FILTER` 跑单组或单档位，例如：
+
+```bash
+CUDA_VISIBLE_DEVICES=2 \
+RUN_FILTER="*structure_ranker-target3.3000*" \
+MODEL_PROFILE=eval/profiles/sensitivity/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.sh \
+bash eval/batch/run_mbpp.sh 2>&1 | tee eval/logs/batch/smoke_aqlm_learnable_selector_ablation_structure_ranker_t3300_mbpp.log
+```
+
+计算 BPW：
+
+```bash
+CUDA_VISIBLE_DEVICES=2 python eval/utils/model_size_report.py \
+  --profile eval/profiles/sensitivity/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.sh \
+  --output eval/outputs/model_size/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.csv \
+  --json-output eval/outputs/model_size/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation.json \
+  --measure-runtime-load
+```
+
 ## 当前限制
 
 - 训练标签仍来自 Qwen2.5-Coder-14B 的 oracle selector，尚未证明跨模型泛化。
@@ -118,15 +187,40 @@ CUDA_VISIBLE_DEVICES=2 python eval/utils/model_size_report.py \
 
 这说明同样 BPW 下，learnable code-sensitive selector 明显优于 tail/window/MLP-first/random 等简单预算规则。
 
+## Feature Ablation 结果
+
+完整结果记录在：
+
+```text
+/data/vlm/jlk/Quant/report/8_11/qwen25_coder_14b_instruct_aqlm_learnable_selector_ablation_results.md
+```
+
+这组实验不是 6 个新方法，而是同一个 learnable selector 的内部特征消融：固定训练表和预算生成流程，只改变输入特征组，观察 selector 最终生成的 mixed-AQLM allocation 是否稳定。
+
+| 档位 | 最好 ablation | BPW | WT | 结论 |
+|---|---|---:|---:|---|
+| near-1bit | `structure_only` | 2.5997 | 16.10 | 结构先验在极低 BPW 下已经强于手工 near-1bit 和 simple baseline |
+| mid-BPW | `structure_ranker` / `all_features` | 3.1995 | 63.45 | 基本复现 hand oracle 63.55，明显强于 tail baseline 60.44 |
+| high-mid | `all_features` | 3.2997 | 69.57 | 略高于 hand oracle 68.95 |
+| near-2bit | `structure_ranker` | 3.4794 | 74.97 | 接近 hand oracle 75.08 和 AQLM 2bit 75.39，但 BPW 明显更低 |
+
+主要判断：
+
+- `structure_ranker` 是当前最稳的特征组合，说明连续预算 ranker 把已发现的代码敏感分配规律蒸馏得比较好；
+- `structure_only` 已经很强，说明 layer/module 结构本身包含明显代码敏感先验；
+- 当前 `probe` 特征没有稳定增益，`structure_probe` 和 `structure_ranker_probe` 都没有稳定超过不带 probe 的版本；
+- `all_features` 并非稳定最优，说明简单堆叠更多特征会引入噪声或过拟合。
+
+因此当前 learnable selector 的准确定位是：把 Qwen2.5-Coder-14B 上通过 mixed-precision causal probing 发现的 code-sensitive allocation prior 蒸馏成一个可复现、可指定 BPW 的 module-level budgeted selector。它还不是最终的跨模型热插拔 selector。
+
 ## 下一步
 
-下一步优先做 feature ablation，而不是继续在 Qwen14B 上手工搜索更多组合：
+下一阶段不建议继续在 Qwen14B 上手工搜索更多组合，也不建议把当前 hidden-state probe 当主方法。更合理的方向是做 calibration-probe selector：
 
-- `structure_only`
-- `structure + baseline`
-- `structure + ranker`
-- `structure + probe`
-- `structure + ranker + probe`
-- `all_features`
+- 用少量未标注 code calibration prompts 收集 layer/module 级特征；
+- 特征不只包含局部误差，还应包含 activation statistics、hidden/logit drift、code-token margin/KL、cheap causal replacement gain 等；
+- 标签先使用现有 oracle/ranker allocation 是否选择该 module；
+- 训练一个不依赖完整 HumanEval/MBPP 测试结果的 module-level selector；
+- 在 Qwen14B 上接近 `structure_ranker` 后，再迁移到 Qwen2.5-Coder-7B 验证跨模型泛化。
 
-目标是确认到底是结构先验、ranker priority、baseline 对照还是 hidden-state probe 分数贡献最大。feature ablation 稳定后，再做跨模型验证和自己的 code-sensitive quantization method。
+这个阶段的目标是把 selector 从“蒸馏已发现规则”推进到“低成本 calibration 可预测规则”。稳定后再接自己的 code-sensitive quantization method，例如 code-sensitive AQLM allocation、1bit base + selected 2bit residual、code-sensitive VQ/codebook allocation。

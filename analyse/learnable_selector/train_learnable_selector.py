@@ -13,6 +13,52 @@ import torch
 MODULE_ROLES = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
 MODULE_KINDS = ("attention", "mlp")
 LAYER_BUCKETS = ("early", "early_mid", "late_mid", "late")
+FEATURE_GROUPS = {
+    "budget_cost": {
+        "target_bpw",
+        "target_budget_bpw",
+        "module_param_log10",
+        "module_delta_bpw",
+        "module_delta_mib_log10",
+    },
+    "structure": {
+        "layer_norm_pos",
+        "is_early_layer",
+        "is_left_edge",
+        "is_core",
+        "is_core_left",
+        "is_core_mid",
+        "is_core_right",
+        "is_right_edge",
+        "is_q_proj",
+        "is_k_proj",
+        "is_v_proj",
+        "is_o_proj",
+        "is_gate_proj",
+        "is_up_proj",
+        "is_down_proj",
+    },
+    "ranker": {
+        "ranker_selected",
+        "ranker_priority_norm",
+        "ranker_min_target_bpw",
+        "ranker_selected_order_norm",
+    },
+    "baseline": {
+        "baseline_selected_rate",
+        "baseline_tail_selected",
+        "baseline_window_selected",
+        "baseline_naive_selected",
+        "baseline_random_selected_rate",
+    },
+    "probe": {
+        "probe_lowbit_auc_mean",
+        "probe_lowbit_auc_max",
+        "probe_midbit_auc_mean",
+        "probe_midbit_auc_max",
+        "probe_best_layer_count",
+    },
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -24,6 +70,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=0.05)
     parser.add_argument("--weight-decay", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--feature-group",
+        action="append",
+        choices=tuple(FEATURE_GROUPS) + ("all",),
+        default=[],
+        help=(
+            "Feature groups to keep. Repeatable. Defaults to all features. "
+            "`all` overrides other groups."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -91,9 +147,41 @@ def feature_dict(row: dict[str, Any]) -> dict[str, float]:
     return result
 
 
-def build_matrix(rows: list[dict[str, Any]]) -> tuple[torch.Tensor, torch.Tensor, list[str]]:
+def selected_feature_names(
+    feature_names: list[str],
+    feature_groups: list[str] | tuple[str, ...] | None,
+) -> list[str]:
+    groups = list(feature_groups or [])
+    if not groups or "all" in groups:
+        return feature_names
+
+    allowed_exact: set[str] = set()
+    for group in groups:
+        allowed_exact.update(FEATURE_GROUPS[group])
+
+    result = []
+    for name in feature_names:
+        if name in allowed_exact:
+            result.append(name)
+            continue
+        if "structure" in groups and (
+            name.startswith("module_role=")
+            or name.startswith("module_kind=")
+            or name.startswith("layer_bucket=")
+        ):
+            result.append(name)
+    if not result:
+        raise ValueError(f"No features selected for groups: {groups}")
+    return result
+
+
+def build_matrix(
+    rows: list[dict[str, Any]],
+    feature_groups: list[str] | tuple[str, ...] | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, list[str]]:
     dicts = [feature_dict(row) for row in rows]
-    feature_names = sorted({name for item in dicts for name in item})
+    all_feature_names = sorted({name for item in dicts for name in item})
+    feature_names = selected_feature_names(all_feature_names, feature_groups)
     x = torch.tensor([[item.get(name, 0.0) for name in feature_names] for item in dicts], dtype=torch.float32)
     y = torch.tensor([1.0 if row["selected"] else 0.0 for row in rows], dtype=torch.float32)
     return x, y, feature_names
@@ -189,6 +277,7 @@ def write_report(path: str | Path, output: dict[str, Any]) -> None:
         f"- Table: `{output['table']}`",
         f"- Rows: {output['num_rows']}",
         f"- Features: {len(output['feature_names'])}",
+        f"- Feature groups: `{','.join(output['feature_groups'])}`",
         f"- Train AUC: {output['train_metrics']['auc']:.4f}",
         f"- Train accuracy: {output['train_metrics']['accuracy']:.4f}",
         "",
@@ -211,11 +300,13 @@ def main() -> None:
     random.seed(args.seed)
     torch.manual_seed(args.seed)
     rows = read_jsonl(args.table)
-    x, y, feature_names = build_matrix(rows)
+    feature_groups = args.feature_group or ["all"]
+    x, y, feature_names = build_matrix(rows, feature_groups=feature_groups)
     state, train_scores = train_model(x, y, args)
     output = {
         "kind": "learnable_selector_logreg_v1",
         "table": args.table,
+        "feature_groups": feature_groups,
         "feature_names": feature_names,
         "state": state,
         "train_metrics": metrics(train_scores, y),
