@@ -35,6 +35,7 @@ python analyse/learnable_selector/build_training_table.py \
 - ranker 特征：是否被连续预算 ranker 选中、ranker priority；
 - baseline 特征：tail/window/MLP-first/random baseline 是否选中；
 - probe 特征：hidden-state layer probe 的 low-bit / mid-bit AUC。
+- calibration 特征：由 `analyse/calibration_selector/collect_module_features.py` 收集的 module-level activation statistics 和 base-vs-donor drift。普通 learnable selector 不默认使用它；需要使用 `calibration_selector/` 流程生成带 `calib_*` 字段的训练表。
 
 ## 2. 训练第一版 learnable selector
 
@@ -158,6 +159,8 @@ CUDA_VISIBLE_DEVICES=2 python eval/utils/model_size_report.py \
 - 训练标签仍来自 Qwen2.5-Coder-14B 的 oracle selector，尚未证明跨模型泛化。
 - hidden-state probe 只是辅助特征，不是因果层定位。
 - 第一版按 layer/module 贪心选择，还没有做 group/channel 级选择。
+- `calib_*` 特征是可选动态特征；只有训练表里包含这些字段，并在训练时传入 `--feature-group calibration`，才会进入模型。
+- `calibration` feature group 默认排除 `calib_calls`、`calib_elem_count`、`calib_token_count` 这类 bookkeeping/meta feature；如需 sanity check，使用 `calibration_with_meta`。
 
 ## 已完成的 4-data 结果
 
@@ -213,14 +216,39 @@ CUDA_VISIBLE_DEVICES=2 python eval/utils/model_size_report.py \
 
 因此当前 learnable selector 的准确定位是：把 Qwen2.5-Coder-14B 上通过 mixed-precision causal probing 发现的 code-sensitive allocation prior 蒸馏成一个可复现、可指定 BPW 的 module-level budgeted selector。它还不是最终的跨模型热插拔 selector。
 
+## Calibration Feature Ablation 结果
+
+calibration selector 的完整流程和命令见：
+
+```text
+analyse/calibration_selector/README.md
+```
+
+这组实验仍然属于同一个 learnable selector 框架：训练表仍是 `(target_bpw, layer, module)`，选择器仍是 logistic ranker，只是把少量未标注 code calibration prompts 收集到的 `calib_*` 行为特征加入或剥离。
+
+已完成 4-data 结果：
+
+| Target BPW | 最好 variant | BPW | Weighted Total | 结论 |
+|---|---|---:|---:|---|
+| 2.60 | `structure_calib_delta` / `structure_only` | 2.5997 | 16.20 | 极低预算下主要仍由结构先验决定 |
+| 3.20 | `structure_calibration` | 3.1997 | 63.97 | clean calibration 相比纯结构有明显增益 |
+| 3.30 | `structure_ranker_calibration` | 3.2997 | 69.57 | ranker prior 和 calibration 组合最强 |
+| 3.48 | `structure_ranker_calibration` | 3.4794 | 74.87 | 接近 AQLM 2bit，同时 BPW 更低 |
+
+关键判断：
+
+- calibration feature 有效，尤其在 3.20 和 3.48 档明显优于 `structure_only`；
+- `calibration_only` 在 3.48 档达到 74.77 WT，说明校准行为特征本身包含模块敏感信号；
+- bookkeeping/meta feature 没有稳定贡献，正式方法默认排除；
+- Qwen14B 内部 selector ablation 已经足够，下一步应转向无 oracle label 的跨模型 calibration selector。
+
 ## 下一步
 
-下一阶段不建议继续在 Qwen14B 上手工搜索更多组合，也不建议把当前 hidden-state probe 当主方法。更合理的方向是做 calibration-probe selector：
+下一阶段不建议继续在 Qwen14B 上手工搜索更多组合，也不建议把当前 hidden-state probe 当主方法。更合理的方向是做跨模型 calibration selector：
 
 - 用少量未标注 code calibration prompts 收集 layer/module 级特征；
-- 特征不只包含局部误差，还应包含 activation statistics、hidden/logit drift、code-token margin/KL、cheap causal replacement gain 等；
-- 标签先使用现有 oracle/ranker allocation 是否选择该 module；
-- 训练一个不依赖完整 HumanEval/MBPP 测试结果的 module-level selector；
-- 在 Qwen14B 上接近 `structure_ranker` 后，再迁移到 Qwen2.5-Coder-7B 验证跨模型泛化。
+- 当前已验证 activation statistics 和 base/donor output drift 有效；
+- 下一步为新模型生成无 oracle label 的 inference table，直接加载 Qwen14B 上训练好的 selector 打分；
+- 优先迁移到 Qwen2.5-Coder-7B 验证跨模型泛化。
 
 这个阶段的目标是把 selector 从“蒸馏已发现规则”推进到“低成本 calibration 可预测规则”。稳定后再接自己的 code-sensitive quantization method，例如 code-sensitive AQLM allocation、1bit base + selected 2bit residual、code-sensitive VQ/codebook allocation。

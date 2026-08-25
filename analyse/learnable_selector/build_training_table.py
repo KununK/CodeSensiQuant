@@ -44,6 +44,11 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="Probe metrics JSON path or glob. Repeat for multiple metrics groups.",
     )
+    parser.add_argument(
+        "--calibration-features",
+        default="",
+        help="Optional module calibration feature JSON from analyse/calibration_selector/collect_module_features.py.",
+    )
     parser.add_argument("--output", required=True, help="Output JSONL training table.")
     parser.add_argument("--model-name", default="Qwen2.5-Coder-14B-Instruct")
     parser.add_argument("--base-bit", type=int, default=1)
@@ -54,6 +59,19 @@ def parse_args() -> argparse.Namespace:
 
 def read_json(path: str | Path) -> dict[str, Any]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def load_calibration_features(path: str | Path) -> dict[tuple[int, str], dict[str, float]]:
+    data = read_json(path)
+    result: dict[tuple[int, str], dict[str, float]] = {}
+    for item in data.get("features", []):
+        key = (int(item["layer"]), str(item["module"]))
+        result[key] = {
+            str(name): float(value)
+            for name, value in item.get("features", {}).items()
+            if isinstance(value, (int, float)) and math.isfinite(float(value))
+        }
+    return result
 
 
 def load_config(base_dir: str) -> dict[str, Any]:
@@ -255,6 +273,11 @@ def main() -> None:
     ranker_priority = build_ranker_priority(ranker_plan)
     baseline_by_target = baseline_features_by_target(baseline_plan)
     probe_by_layer = probe_scores(expand_paths(args.probe_metrics)) if args.probe_metrics else {}
+    calibration_by_key = (
+        load_calibration_features(args.calibration_features)
+        if args.calibration_features
+        else {}
+    )
 
     rows: list[dict[str, Any]] = []
     for item in oracle_plan.get("selected", []):
@@ -273,6 +296,7 @@ def main() -> None:
                 features = module_features(layer, module, total_layers, cfg)
                 features.update(probe_by_layer.get(layer, {}))
                 features.update(baseline_features.get(key, {}))
+                features.update(calibration_by_key.get(key, {}))
                 priority_meta = ranker_priority.get(key, {})
                 selected_order_meta = ranker_order.get(key, {})
                 features.update(
@@ -330,6 +354,8 @@ def main() -> None:
     print(f"Targets: {sorted({row['target_bpw'] for row in rows})}")
     if args.probe_metrics:
         print(f"Probe metrics: {len(expand_paths(args.probe_metrics))}")
+    if args.calibration_features:
+        print(f"Calibration feature rows: {len(calibration_by_key)}")
 
 
 if __name__ == "__main__":

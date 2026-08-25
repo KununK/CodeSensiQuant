@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+cache/
+logs/
+models/
+reports/
+tables/
+plans/

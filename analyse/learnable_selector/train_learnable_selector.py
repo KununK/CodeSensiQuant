@@ -58,7 +58,41 @@ FEATURE_GROUPS = {
         "probe_midbit_auc_max",
         "probe_best_layer_count",
     },
+    "calib_activation": set(),
+    "calib_delta": set(),
+    "calibration": set(),
+    "calibration_with_meta": set(),
 }
+CALIB_META_FEATURES = {
+    "calib_calls",
+    "calib_elem_count",
+    "calib_token_count",
+}
+CALIB_ACTIVATION_PREFIXES = (
+    "calib_input_",
+    "calib_base_output_",
+    "calib_donor_output_",
+)
+CALIB_DELTA_PREFIXES = ("calib_delta_",)
+
+
+def is_calibration_activation_feature(name: str) -> bool:
+    return name.startswith(CALIB_ACTIVATION_PREFIXES)
+
+
+def is_calibration_delta_feature(name: str) -> bool:
+    return name.startswith(CALIB_DELTA_PREFIXES)
+
+
+def is_calibration_clean_feature(name: str) -> bool:
+    return (
+        name.startswith("calib_")
+        and name not in CALIB_META_FEATURES
+        and (
+            is_calibration_activation_feature(name)
+            or is_calibration_delta_feature(name)
+        )
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -144,6 +178,13 @@ def feature_dict(row: dict[str, Any]) -> dict[str, float]:
         result[f"module_kind={kind}"] = 1.0 if f.get("module_kind") == kind else 0.0
     for bucket in LAYER_BUCKETS:
         result[f"layer_bucket={bucket}"] = 1.0 if f.get("layer_bucket") == bucket else 0.0
+    for name, value in f.items():
+        if not name.startswith("calib_") or name in result:
+            continue
+        if isinstance(value, bool):
+            result[name] = bool_float(value)
+        elif isinstance(value, (int, float)) and math.isfinite(float(value)):
+            result[name] = float(value)
     return result
 
 
@@ -169,6 +210,18 @@ def selected_feature_names(
             or name.startswith("module_kind=")
             or name.startswith("layer_bucket=")
         ):
+            result.append(name)
+            continue
+        if "calibration_with_meta" in groups and name.startswith("calib_"):
+            result.append(name)
+            continue
+        if "calibration" in groups and is_calibration_clean_feature(name):
+            result.append(name)
+            continue
+        if "calib_activation" in groups and is_calibration_activation_feature(name):
+            result.append(name)
+            continue
+        if "calib_delta" in groups and is_calibration_delta_feature(name):
             result.append(name)
     if not result:
         raise ValueError(f"No features selected for groups: {groups}")

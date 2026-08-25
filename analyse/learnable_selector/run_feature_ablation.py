@@ -44,6 +44,12 @@ VARIANTS: dict[str, list[str]] = {
     "structure_ranker": ["budget_cost", "structure", "ranker"],
     "structure_probe": ["budget_cost", "structure", "probe"],
     "structure_ranker_probe": ["budget_cost", "structure", "ranker", "probe"],
+    "calibration_only": ["budget_cost", "calibration"],
+    "structure_calibration": ["budget_cost", "structure", "calibration"],
+    "structure_calib_activation": ["budget_cost", "structure", "calib_activation"],
+    "structure_calib_delta": ["budget_cost", "structure", "calib_delta"],
+    "structure_ranker_calibration": ["budget_cost", "structure", "ranker", "calibration"],
+    "structure_calibration_with_meta": ["budget_cost", "structure", "calibration_with_meta"],
     "all_features": ["all"],
 }
 
@@ -80,6 +86,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=0.05)
     parser.add_argument("--weight-decay", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--skip-heldout",
+        action="store_true",
+        help="Skip leave-one-target retraining metrics. Useful for fast profile generation.",
+    )
+    parser.add_argument(
+        "--torch-threads",
+        type=int,
+        default=1,
+        help="Torch CPU threads for small logistic selector training.",
+    )
     return parser.parse_args()
 
 
@@ -99,7 +116,7 @@ def train_variant(
         "feature_names": feature_names,
         "state": state,
         "train_metrics": metrics(train_scores, y),
-        "leave_one_target_metrics": leave_one_target_metrics(rows, x, y, args),
+        "leave_one_target_metrics": [] if args.skip_heldout else leave_one_target_metrics(rows, x, y, args),
         "num_rows": len(rows),
         "num_positive": int(y.sum().item()),
         "seed": args.seed,
@@ -237,6 +254,7 @@ def main() -> None:
 
     random.seed(args.seed)
     torch.manual_seed(args.seed)
+    torch.set_num_threads(max(int(args.torch_threads), 1))
 
     rows = read_jsonl(args.table)
     model_dir = Path(args.model_dir)
