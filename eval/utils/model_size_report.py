@@ -542,6 +542,10 @@ def nominal_bits(dtype: str, quantization: str, config: Any) -> float | None:
     quantization = quantization.lower()
     dtype = dtype.lower()
 
+    csq_config = getattr(config, "csq_quantization", None)
+    if isinstance(csq_config, dict) and csq_config.get("selected_bpw") is not None:
+        return float(csq_config["selected_bpw"])
+
     if quantization == "bnb_int8":
         return 8
     if quantization == "bnb_nf4":
@@ -564,6 +568,9 @@ def nominal_bits(dtype: str, quantization: str, config: Any) -> float | None:
 
 
 def count_parameters_from_config(config: Any, trust_remote_code: bool) -> int:
+    csq_config = getattr(config, "csq_quantization", None)
+    if isinstance(csq_config, dict) and csq_config.get("dense_num_parameters") is not None:
+        return int(csq_config["dense_num_parameters"])
     with init_empty_weights():
         empty_model = AutoModelForCausalLM.from_config(
             config,
@@ -589,6 +596,12 @@ def runtime_weight_bytes_estimate(
 ) -> tuple[int | None, str]:
     quantization = quantization.lower()
     dtype = dtype.lower()
+
+    csq_config = getattr(config, "csq_quantization", None)
+    if isinstance(csq_config, dict) and str(csq_config.get("format", "")).startswith("codesensiquant-"):
+        if checkpoint_bytes is not None:
+            return checkpoint_bytes, "csq_checkpoint_size"
+        return None, "csq_checkpoint_unavailable"
 
     if quantization in {"bnb_int8", "bnb_nf4"}:
         bits = nominal_bits(dtype, quantization, config)

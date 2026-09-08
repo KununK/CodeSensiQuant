@@ -29,8 +29,18 @@ dependencies = [
     "wheel>=0.43",
 ]
 
+[build-system]
+requires = ["setuptools>=70", "wheel>=0.43"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["codesensiquant*"]
+
+[tool.setuptools.package-data]
+"codesensiquant.csq_v1" = ["configs/*.json"]
+
 [tool.uv]
-package = false
+package = true
 no-build-isolation-package = ["gptqmodel"]
 
 [tool.uv.sources]

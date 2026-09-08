@@ -228,6 +228,20 @@ def _resolve_model_path(path: str) -> str:
     return path
 
 
+def _is_local_csq_checkpoint(path: str) -> bool:
+    config_path = Path(path) / "config.json"
+    if not config_path.is_file():
+        return False
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    csq_config = config.get("csq_quantization")
+    return isinstance(csq_config, dict) and str(csq_config.get("format", "")).startswith(
+        "codesensiquant-"
+    )
+
+
 def _transformer_layers(model: Any) -> Any:
     candidates = (
         ("model", "layers"),
@@ -592,10 +606,14 @@ def load_model_and_tokenizer_from_config(
         else model_name
     )
     tokenizer_name = _resolve_model_path(tokenizer_name)
+    resolved_model_name = _resolve_model_path(model_name)
+    trust_remote_code = bool(model_cfg.get("trust_remote_code", False)) or _is_local_csq_checkpoint(
+        resolved_model_name
+    )
 
     tokenizer = AutoTokenizer.from_pretrained(
         tokenizer_name,
-        trust_remote_code=model_cfg.get("trust_remote_code", False),
+        trust_remote_code=trust_remote_code,
     )
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
@@ -603,7 +621,7 @@ def load_model_and_tokenizer_from_config(
     model_kwargs: dict[str, Any] = {
         "dtype": dtypes[model_cfg.get("dtype", "auto")],
         "device_map": model_cfg.get("device_map", "auto"),
-        "trust_remote_code": model_cfg.get("trust_remote_code", False),
+        "trust_remote_code": trust_remote_code,
         "low_cpu_mem_usage": True,
     }
     quantization_config = build_quantization_config(cfg)
@@ -626,7 +644,7 @@ def load_model_and_tokenizer_from_config(
     elif mixed_aqlm_group_spec is not None:
         model = _load_mixed_aqlm_group_model(mixed_aqlm_group_spec, model_kwargs)
     else:
-        model = _load_plain_model(_resolve_model_path(model_name), model_kwargs)
+        model = _load_plain_model(resolved_model_name, model_kwargs)
 
     model.requires_grad_(False)
     model.eval()
