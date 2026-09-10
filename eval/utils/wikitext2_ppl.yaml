@@ -1,0 +1,26 @@
+run:
+  name: qwen25-coder-14b-instruct-gptq-int2-c4
+  output_dir: eval/outputs/perplexity/wikitext2/qwen25-coder-14b-instruct-gptq-int2-c4
+  limit: null
+  resume: true
+
+dataset:
+  path: wikitext
+  name: wikitext-2-raw-v1
+  split: test
+  text_column: text
+  separator: "\n\n"
+  add_special_tokens: true
+
+model:
+  name_or_path: quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-c4
+  dtype: auto
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+
+perplexity:
+  sequence_length: 2048
+  stride: 2048

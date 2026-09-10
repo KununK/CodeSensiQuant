@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from safetensors import safe_open
 from transformers import AutoConfig, AutoModelForCausalLM
 
 from model_loading import (
+    _is_local_csq_checkpoint,
     is_mixed_aqlm_group_spec,
     is_mixed_aqlm_spec,
     is_mixed_gptq_spec,
@@ -156,12 +158,35 @@ def parse_args() -> argparse.Namespace:
 
 
 def parse_profile(path: str | Path) -> list[str]:
-    text = Path(path).read_text(encoding="utf-8")
-    specs: list[str] = []
-    for line in text.splitlines():
-        match = re.match(r"""^\s*["']([^"']+)["']\s*$""", line)
-        if match and match.group(1).count("|") == 3:
-            specs.append(match.group(1))
+    profile = Path(path).resolve()
+    if not profile.is_file():
+        raise FileNotFoundError(f"Eval profile not found: {profile}")
+
+    loader = r"""
+set -e
+source "$1" >/dev/null
+if ! declare -p RUN_SPECS >/dev/null 2>&1; then
+  printf 'Profile does not define RUN_SPECS: %s\n' "$1" >&2
+  exit 2
+fi
+printf '%s\0' "${RUN_SPECS[@]}"
+"""
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c", loader, "model_size_report", str(profile)],
+        check=False,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        error = result.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"Failed to load eval profile {profile}: {error}")
+
+    specs = [item.decode("utf-8") for item in result.stdout.split(b"\0") if item]
+    invalid = [spec for spec in specs if spec.count("|") != 3]
+    if invalid:
+        raise ValueError(
+            f"Profile {profile} contains {len(invalid)} invalid RUN_SPECS entries; "
+            f"first invalid entry: {invalid[0]!r}"
+        )
     return specs
 
 
@@ -799,10 +824,13 @@ def report_one(
         if vptq_checkpoint is not None
         else model
     )
+    effective_trust_remote_code = trust_remote_code or _is_local_csq_checkpoint(
+        resolve_local_path_for_report(inspection_model)
+    )
 
     if inspection_model not in caches:
-        config = load_config(inspection_model, trust_remote_code, local_files_only)
-        params = count_parameters_from_config(config, trust_remote_code)
+        config = load_config(inspection_model, effective_trust_remote_code, local_files_only)
+        params = count_parameters_from_config(config, effective_trust_remote_code)
         caches[inspection_model] = {"config": config, "params": params}
     else:
         config = caches[inspection_model]["config"]
@@ -905,7 +933,7 @@ def report_one(
         row.update(
             measure_runtime_load(
                 spec,
-                trust_remote_code=trust_remote_code,
+                trust_remote_code=effective_trust_remote_code,
                 local_files_only=local_files_only,
                 device_map=device_map,
             )

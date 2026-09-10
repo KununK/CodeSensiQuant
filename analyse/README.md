@@ -8,3 +8,4 @@
 - `code_probe/`：收集代码 prompt 的 hidden states，并训练 layer-level 线性 probe，用来验证代码敏感层是否能从 hidden state 中被识别。
 - `learnable_selector/`：把 oracle/ranker/baseline/probe 信号合并成 layer/module 训练表，并训练第一版可学习 mixed-AQLM selector。
 - `calibration_selector/`：用少量未标注代码校准样本收集 module-level activation/drift 特征，并接入 learnable selector 训练低成本 code-sensitive selector。
+- `hessian_sensitivity/`：在相同 FP 激活上测量 GPTQ INT2/INT4 的完整局部 Hessian 重构收益，并与既有代码执行层敏感度排名比较。

@@ -1155,6 +1155,45 @@ MODEL_PROFILE=eval/profiles/qwen25_coder_14b.sh \
 
 ## 11. 结果读取位置
 
+### WikiText-2 PPL 单层敏感度
+
+`qwen25_coder_14b_instruct_int2_restore_int4_wikitext2_ppl.sh` 包含 GPTQ INT2 base、
+INT4 donor 和48个 INT2→INT4 单层恢复配置。统一使用
+`wikitext/wikitext-2-raw-v1` 的 test split，连续文本按2048 token 非重叠分块，
+不使用 chat template。每个分块首 token 没有前文，因此不计入 NLL。
+
+先用两个分块检查数据、模型加载和输出路径：
+
+```bash
+LIMIT=2 \
+RUN_FILTER=qwen25-coder-14b-instruct-gptq-int2-c4 \
+MODEL_PROFILE=eval/profiles/sensitivity/qwen25_coder_14b_instruct_int2_restore_int4_wikitext2_ppl.sh \
+  bash eval/batch/run_wikitext2_ppl.sh
+```
+
+完整顺序运行：
+
+```bash
+MODEL_PROFILE=eval/profiles/sensitivity/qwen25_coder_14b_instruct_int2_restore_int4_wikitext2_ppl.sh \
+  bash eval/batch/run_wikitext2_ppl.sh
+```
+
+单模型结果位于：
+
+```text
+eval/outputs/perplexity/wikitext2/<profile>/<run_name>/summary.json
+```
+
+全部完成后，批量脚本自动生成：
+
+```text
+eval/outputs/perplexity/wikitext2/<profile>/summary.csv
+eval/outputs/perplexity/wikitext2/<profile>/ranking.json
+eval/outputs/perplexity/wikitext2/<profile>/ranking.md
+```
+
+排名依据为相对 INT2 base 的 `delta_nll_vs_base`，正值表示单层恢复降低 NLL。
+
 常规本地执行数据集：
 
 ```text
