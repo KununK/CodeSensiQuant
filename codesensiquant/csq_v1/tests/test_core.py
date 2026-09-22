@@ -17,10 +17,15 @@ from codesensiquant.csq_v1.adapters import QWEN2_LINEAR_MODULES, resolve_adapter
 from codesensiquant.csq_v1.backend.aq import init_aq_kmeans
 from codesensiquant.csq_v1.backend.core import get_inps
 from codesensiquant.csq_v1.hf import CSQConfig, CSQForCausalLM
-from codesensiquant.csq_v1.selector import allocate_modules
+from codesensiquant.csq_v1.selector import _allocation_priority, allocate_modules
 
 
 class SelectorAndInferenceTest(unittest.TestCase):
+    def test_selector_priority_uses_sqrt_cost(self) -> None:
+        self.assertEqual(_allocation_priority(0.5, 4), 0.25)
+        self.assertEqual(_allocation_priority(0.5, 0), 0.5)
+        self.assertGreater(_allocation_priority(0.8, 4), _allocation_priority(1.0, 16))
+
     def test_two_layer_quantization_and_fresh_source_resume(self) -> None:
         from transformers import Qwen2ForCausalLM
         from codesensiquant.csq_v1.train import DEFAULT_CONFIG, quantize_model
@@ -207,6 +212,7 @@ class SelectorAndInferenceTest(unittest.TestCase):
             )
         self.assertEqual(len(allocation.decisions), 14)
         self.assertGreaterEqual(allocation.selected_bpw, allocation.base_bpw)
+        self.assertEqual(allocation.to_dict()["allocation_policy"], "score_over_sqrt_delta_bytes")
 
 
 if __name__ == "__main__":

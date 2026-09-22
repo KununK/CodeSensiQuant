@@ -1,0 +1,25 @@
+run:
+  name: qwen25-coder-14b-instruct-gptq-int4-magicoder
+  output_dir: eval/outputs/perplexity/gsm8k_train
+  limit: null
+  resume: true
+
+dataset:
+  text_manifest: analyse/ranking_analysis/manifests/math_gsm8k_train.json
+  text_split: ppl_heldout
+  separator: "\n\n"
+  add_special_tokens: true
+
+model:
+  name_or_path: quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int4-magicoder
+  dtype: auto
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+
+perplexity:
+  sequence_length: 2048
+  stride: 2048
+

@@ -12,7 +12,7 @@ except ModuleNotFoundError:  # Comparison/plotting does not require PyTorch.
 
 @dataclass
 class HessianErrorAccumulator:
-    """Accumulate local reconstruction errors on a shared source activation."""
+    """Accumulate INT4-to-INT2 reconstruction damage on source activations."""
 
     calls: int = 0
     elements: int = 0
@@ -21,8 +21,8 @@ class HessianErrorAccumulator:
     int2_error_sum: float = 0.0
     int4_error_sum: float = 0.0
     int2_int4_delta_sum: float = 0.0
-    call_gain_rel_sum: float = 0.0
-    call_gain_rel_sq_sum: float = 0.0
+    call_damage_rel_sum: float = 0.0
+    call_damage_rel_sq_sum: float = 0.0
 
     def update(
         self,
@@ -55,7 +55,7 @@ class HessianErrorAccumulator:
         source_energy, int2_error, int4_error, int2_int4_delta = (
             float(value.item()) for value in values
         )
-        call_gain_rel = (int2_error - int4_error) / max(source_energy, 1e-30)
+        call_damage_rel = (int2_error - int4_error) / max(source_energy, 1e-30)
 
         self.calls += 1
         self.elements += source.numel()
@@ -64,8 +64,8 @@ class HessianErrorAccumulator:
         self.int2_error_sum += int2_error
         self.int4_error_sum += int4_error
         self.int2_int4_delta_sum += int2_int4_delta
-        self.call_gain_rel_sum += call_gain_rel
-        self.call_gain_rel_sq_sum += call_gain_rel * call_gain_rel
+        self.call_damage_rel_sum += call_damage_rel
+        self.call_damage_rel_sq_sum += call_damage_rel * call_damage_rel
 
     def as_dict(self) -> dict[str, float | int]:
         if self.calls == 0 or self.elements == 0:
@@ -73,10 +73,10 @@ class HessianErrorAccumulator:
 
         source_energy = max(self.source_energy_sum, 1e-30)
         int2_error = max(self.int2_error_sum, 1e-30)
-        gain = self.int2_error_sum - self.int4_error_sum
-        call_mean = self.call_gain_rel_sum / self.calls
+        damage = self.int2_error_sum - self.int4_error_sum
+        call_mean = self.call_damage_rel_sum / self.calls
         call_variance = max(
-            self.call_gain_rel_sq_sum / self.calls - call_mean * call_mean,
+            self.call_damage_rel_sq_sum / self.calls - call_mean * call_mean,
             0.0,
         )
         call_std = math.sqrt(call_variance)
@@ -87,15 +87,15 @@ class HessianErrorAccumulator:
             "source_output_mse": self.source_energy_sum / self.elements,
             "int2_hessian_mse": self.int2_error_sum / self.elements,
             "int4_hessian_mse": self.int4_error_sum / self.elements,
-            "hessian_upgrade_gain_mse": gain / self.elements,
+            "hessian_degradation_damage_mse": damage / self.elements,
             "int2_relative_hessian_error": self.int2_error_sum / source_energy,
             "int4_relative_hessian_error": self.int4_error_sum / source_energy,
-            "relative_hessian_upgrade_gain": gain / source_energy,
-            "hessian_error_recovery_fraction": gain / int2_error,
+            "relative_hessian_degradation_damage": damage / source_energy,
+            "hessian_damage_fraction_of_int2_error": damage / int2_error,
             "int2_int4_delta_mse": self.int2_int4_delta_sum / self.elements,
-            "call_relative_gain_mean": call_mean,
-            "call_relative_gain_std": call_std,
-            "call_relative_gain_sem": call_std / math.sqrt(self.calls),
+            "call_relative_damage_mean": call_mean,
+            "call_relative_damage_std": call_std,
+            "call_relative_damage_sem": call_std / math.sqrt(self.calls),
         }
 
 
@@ -111,8 +111,8 @@ def aggregate_accumulators(
         result.int2_error_sum += item.int2_error_sum
         result.int4_error_sum += item.int4_error_sum
         result.int2_int4_delta_sum += item.int2_int4_delta_sum
-        result.call_gain_rel_sum += item.call_gain_rel_sum
-        result.call_gain_rel_sq_sum += item.call_gain_rel_sq_sum
+        result.call_damage_rel_sum += item.call_damage_rel_sum
+        result.call_damage_rel_sq_sum += item.call_damage_rel_sq_sum
     return result
 
 

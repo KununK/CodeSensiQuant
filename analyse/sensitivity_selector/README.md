@@ -211,3 +211,25 @@ CUDA_VISIBLE_DEVICES=2 python eval/utils/model_size_report.py \
 ```
 
 探索阶段不建议直接全量 4-data。先挑目标 BPW 附近的少数组合跑 HumanEval+ 或 MBPP，确认是否值得进入完整评测。
+
+## Multibit 随机对照
+
+`select_aqlm_multibit_random.py` 为 1/2/4-bit selector 实验生成固定预算随机对照。每个 seed 从
+2-bit base 中随机选择 32 个模块升到 4-bit，再随机选择不重叠的模块降到 1-bit，直到实际
+checkpoint 大小不超过 3.70 BPW。不同 seed 的降级模块数可能不同，因为各模块的实际存储成本不同。
+
+```bash
+python analyse/sensitivity_selector/select_aqlm_multibit_random.py \
+  --base1-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --base2-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --donor4-dir quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf \
+  --target-bpw 3.70 \
+  --high-count 32 \
+  --random-seed 0 \
+  --random-seed 1 \
+  --random-seed 2 \
+  --profile-name qwen25_coder_14b_instruct_aqlm_multibit_random \
+  --run-prefix qwen25-coder-14b-instruct-aqlm-multibit \
+  --output-profile eval/profiles/sensitivity/qwen25_coder_14b_instruct_aqlm_multibit_random.sh \
+  --output-plan analyse/sensitivity_selector/plans/qwen25_coder_14b_instruct_aqlm_multibit_random.json
+```

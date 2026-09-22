@@ -18,6 +18,7 @@ class ModuleDecision:
     module: str
     bit: int
     score: float
+    priority: float
     loss_weight: float
     delta_bytes: int
 
@@ -44,6 +45,7 @@ class Allocation:
     def to_dict(self) -> dict[str, Any]:
         return {
             "kind": "csq_module_allocation_v1",
+            "allocation_policy": "score_over_sqrt_delta_bytes",
             "target_bpw": self.target_bpw,
             "selected_bpw": self.selected_bpw,
             "base_bpw": self.base_bpw,
@@ -121,12 +123,17 @@ def _quantized_weight_bytes(linear: nn.Linear, nbits: int, *, in_group_size: int
 
 def _score(features: dict[str, float], model: dict[str, Any]) -> float:
     state = model["state"]
-    value = float(state["bias"])
-    for index, name in enumerate(model["feature_names"]):
-        mean = float(state["mean"][index])
-        std = max(float(state["std"][index]), 1e-6)
-        value += ((float(features.get(name, 0.0)) - mean) / std) * float(state["weight"][index])
-    return 1.0 / (1.0 + math.exp(-max(min(value, 60.0), -60.0)))
+    feature_names = model["feature_names"]
+    values = torch.tensor([features.get(name, 0.0) for name in feature_names], dtype=torch.float32)
+    weight = torch.tensor(state["weight"], dtype=torch.float32)
+    bias = torch.tensor(state["bias"], dtype=torch.float32)
+    mean = torch.tensor(state["mean"], dtype=torch.float32)
+    std = torch.tensor(state["std"], dtype=torch.float32).clamp_min(1e-6)
+    return float(torch.sigmoid(((values - mean) / std) @ weight + bias).item())
+
+
+def _allocation_priority(score: float, delta_bytes: int) -> float:
+    return float(score) / math.sqrt(max(int(delta_bytes), 1))
 
 
 def allocate_modules(
@@ -177,12 +184,15 @@ def allocate_modules(
         row["features"]["base_bpw"] = base_bpw
         row["features"]["target_budget_bpw"] = max(float(target_bpw) - base_bpw, 0.0)
         row["score"] = _score(row["features"], selector_model)
+        row["priority"] = _allocation_priority(row["score"], row["delta"])
 
     target_bytes = int(float(target_bpw) * params / 8.0)
     remaining = max(target_bytes - base_total, 0)
     selected_keys: set[tuple[int, str]] = set()
     used = 0
-    ordered = sorted(rows, key=lambda row: (-row["score"], row["layer"], row["module"]))
+    # Keep the validated mixed-checkpoint policy: sensitivity per square-root cost.
+    # Python's stable sort preserves the adapter's layer/module order for exact ties.
+    ordered = sorted(rows, key=lambda row: (row["priority"], row["score"]), reverse=True)
     selected_order = []
     for row in ordered:
         if used + row["delta"] > remaining:
@@ -202,6 +212,7 @@ def allocate_modules(
             module=str(row["module"]),
             bit=2 if (row["layer"], row["module"]) in selected_keys else 1,
             score=float(row["score"]),
+            priority=float(row["priority"]),
             loss_weight=float(rank_weight.get((row["layer"], row["module"]), 0.0)),
             delta_bytes=int(row["delta"]),
         )
@@ -228,6 +239,6 @@ def uniform_allocation(*, model: nn.Module, adapter: ArchitectureAdapter, bit: i
     nbits = 8 if bit == 1 else 16
     for layer, module_name, linear in linears:
         total += _quantized_weight_bytes(linear, nbits)
-        decisions.append(ModuleDecision(layer, module_name, bit, 0.0, 0.0, 0))
+        decisions.append(ModuleDecision(layer, module_name, bit, 0.0, 0.0, 0.0, 0))
     bpw = total * 8.0 / params
     return Allocation(bpw, bpw, bpw, params, total, tuple(decisions))

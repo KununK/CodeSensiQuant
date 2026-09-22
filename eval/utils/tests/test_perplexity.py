@@ -13,7 +13,7 @@ import torch.nn.functional as F
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from run_perplexity import evaluate_perplexity, summary_matches_config  # noqa: E402
+from run_perplexity import evaluate_perplexity, load_corpus, summary_matches_config  # noqa: E402
 from summarize_perplexity import main as summarize_main  # noqa: E402
 
 
@@ -38,6 +38,26 @@ class UniformLanguageModel(torch.nn.Module):
 
 
 class PerplexityTest(unittest.TestCase):
+    def test_loads_heldout_manifest_split(self) -> None:
+        from analyse.ranking_analysis.data import build_manifest
+
+        manifest = build_manifest(
+            domain="code",
+            source={"kind": "test"},
+            all_texts=["calibration", "held", "out"],
+            calibration_indices=[0],
+            ppl_indices=[1, 2],
+            seed=0,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "texts.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            corpus, metadata = load_corpus(
+                {"text_manifest": str(path), "text_split": "ppl_heldout", "separator": "|"}
+            )
+        self.assertEqual(corpus, "held|out")
+        self.assertEqual(metadata["domain"], "code")
+
     def test_resume_rejects_smoke_result_for_full_run(self) -> None:
         config = {
             "run": {"limit": None},
@@ -117,6 +137,46 @@ class PerplexityTest(unittest.TestCase):
             self.assertEqual([row["layer"] for row in ranking["layer_ranking"]], [0, 1])
             self.assertTrue((root / "summary.csv").is_file())
             self.assertTrue((root / "ranking.md").is_file())
+
+    def test_summary_ranks_layer_degradation_by_nll_increase(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixtures = {
+                "base": ("int4-base", 5.0, 1.5),
+                "layer0": ("int4-degrade-l00-int2", 8.0, 1.8),
+                "layer1": ("int4-degrade-l01-int2", 6.0, 1.6),
+            }
+            for dirname, (run_name, ppl, mean_nll) in fixtures.items():
+                output = root / dirname
+                output.mkdir()
+                (output / "summary.json").write_text(
+                    json.dumps(
+                        {
+                            "run_name": run_name,
+                            "ppl": ppl,
+                            "mean_nll": mean_nll,
+                            "evaluated_tokens": 8,
+                            "num_windows": 3,
+                            "elapsed_seconds": 1.0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            with patch.object(
+                sys,
+                "argv",
+                [
+                    "summarize_perplexity.py",
+                    "--root", str(root),
+                    "--base-run", "int4-base",
+                    "--layer-regex", r"degrade-l(\d+)-",
+                    "--ranking-mode", "degrade",
+                ],
+            ):
+                summarize_main()
+            ranking = json.loads((root / "ranking.json").read_text(encoding="utf-8"))
+            self.assertEqual([row["layer"] for row in ranking["layer_ranking"]], [0, 1])
+            self.assertAlmostEqual(ranking["layer_ranking"][0]["sensitivity_nll"], 0.3)
 
     def test_overlapping_windows_score_each_corpus_token_once(self) -> None:
         metrics = evaluate_perplexity(

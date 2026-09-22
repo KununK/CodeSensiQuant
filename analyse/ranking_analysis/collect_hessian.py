@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Measure GPTQ INT2-to-INT4 local Hessian reconstruction gains."""
+"""Rank INT4-to-INT2 layer damage with a local full-Hessian proxy."""
 
 from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -19,7 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from analyse.hessian_sensitivity.metrics import (  # noqa: E402
+from analyse.ranking_analysis.data import load_manifest  # noqa: E402
+from analyse.ranking_analysis.ranking_metrics import (  # noqa: E402
     HessianErrorAccumulator,
     aggregate_accumulators,
     average_ranks,
@@ -52,13 +52,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--tokenizer",
         default=None,
-        help="Tokenizer path. Defaults to --int2-model.",
+        help="Tokenizer path. Defaults to --int4-model.",
     )
+    parser.add_argument(
+        "--text-manifest",
+        default="analyse/ranking_analysis/manifests/code_magicoder.json",
+    )
+    parser.add_argument("--text-split", default="calibration")
     parser.add_argument(
         "--output",
         default=(
-            "analyse/hessian_sensitivity/cache/"
-            "qwen25-coder-14b-gptq-int2-to-int4-magicoder-s32-t1024.json"
+            "analyse/ranking_analysis/outputs/code/hessian-int4-to-int2-s32-t1024.json"
         ),
     )
     parser.add_argument("--num-samples", type=int, default=32)
@@ -125,32 +129,6 @@ def parse_layer_range(value: str, total_layers: int) -> list[int]:
     if start < 0 or end < start or end >= total_layers:
         raise ValueError(f"Invalid --layer-range {value!r} for {total_layers} layers")
     return list(range(start, end + 1))
-
-
-def quantization_config(path: str) -> dict[str, Any]:
-    config_path = Path(resolve_path(path)) / "config.json"
-    config = json.loads(config_path.read_text(encoding="utf-8"))
-    quant = config.get("quantization_config")
-    if isinstance(quant, list):
-        quant = quant[0] if quant else None
-    if not isinstance(quant, dict):
-        raise ValueError(f"Missing GPTQ quantization_config in {config_path}")
-    return quant
-
-
-def embedded_calibration_texts(int2_path: str, int4_path: str) -> tuple[list[str], str]:
-    int2_quant = quantization_config(int2_path)
-    int4_quant = quantization_config(int4_path)
-    if int(int2_quant.get("bits", -1)) != 2 or int(int4_quant.get("bits", -1)) != 4:
-        raise ValueError("Expected a GPTQ INT2 checkpoint and a GPTQ INT4 checkpoint")
-    int2_texts = int2_quant.get("dataset")
-    int4_texts = int4_quant.get("dataset")
-    if not isinstance(int2_texts, list) or not all(isinstance(text, str) for text in int2_texts):
-        raise ValueError("INT2 config does not contain its embedded calibration text list")
-    if int2_texts != int4_texts:
-        raise ValueError("INT2 and INT4 checkpoints were not quantized with identical calibration texts")
-    digest = hashlib.sha256("\0".join(int2_texts).encode("utf-8")).hexdigest()
-    return int2_texts, digest
 
 
 def load_source_model(args: argparse.Namespace, device: torch.device) -> Any:
@@ -234,10 +212,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA was requested but is unavailable")
 
-    texts, calibration_sha256 = embedded_calibration_texts(args.int2_model, args.int4_model)
+    texts, text_metadata = load_manifest(args.text_manifest, args.text_split)
     texts = texts[: args.num_samples]
     tokenizer = AutoTokenizer.from_pretrained(
-        resolve_path(args.tokenizer or args.int2_model),
+        resolve_path(args.tokenizer or args.int4_model),
         trust_remote_code=args.trust_remote_code,
     )
     if tokenizer.pad_token_id is None:
@@ -302,12 +280,13 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                 "module": module_name,
                 "parameters": parameters,
                 **metrics,
-                "relative_gain_per_million_parameters": (
-                    float(metrics["relative_hessian_upgrade_gain"]) / (parameters / 1_000_000)
+                "relative_damage_per_million_parameters": (
+                    float(metrics["relative_hessian_degradation_damage"])
+                    / (parameters / 1_000_000)
                 ),
             }
         )
-    add_rank(module_rows, "relative_hessian_upgrade_gain")
+    add_rank(module_rows, "relative_hessian_degradation_damage")
 
     layer_rows: list[dict[str, Any]] = []
     for layer in layers:
@@ -321,17 +300,19 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                 "layer": layer,
                 "parameters": parameters,
                 **metrics,
-                "relative_gain_per_million_parameters": (
-                    float(metrics["relative_hessian_upgrade_gain"]) / (parameters / 1_000_000)
+                "relative_damage_per_million_parameters": (
+                    float(metrics["relative_hessian_degradation_damage"])
+                    / (parameters / 1_000_000)
                 ),
             }
         )
-    add_rank(layer_rows, "relative_hessian_upgrade_gain")
+    add_rank(layer_rows, "relative_hessian_degradation_damage")
 
     return {
-        "schema": "codesensiquant.hessian_sensitivity.v1",
+        "schema": "codesensiquant.ranking.hessian.v2",
+        "direction": "int4_to_int2_degradation",
         "formulation": {
-            "primary_score": "relative_hessian_upgrade_gain",
+            "primary_score": "relative_hessian_degradation_damage",
             "definition": "(||(W-W2)X||_F^2-||(W-W4)X||_F^2)/||WX||_F^2",
             "equivalence": "||DeltaW X||_F^2 = Tr(DeltaW (X X^T) DeltaW^T)",
             "activation_source": "source_model",
@@ -343,8 +324,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         "dtype": args.dtype,
         "device": str(device),
         "calibration": {
-            "source": "embedded GPTQ calibration dataset",
-            "sha256_all_256_texts": calibration_sha256,
+            **text_metadata,
             "num_samples_requested": args.num_samples,
             "num_samples_used": len(texts),
             "tokens_per_sample": args.tokens_per_sample,
@@ -366,14 +346,14 @@ def main() -> None:
     print(f"Wrote Hessian scores: {output}")
     print(f"Modules: {len(result['modules'])}; layers: {len(result['layers'])}")
     print("Layer Hessian ranking (1 = most sensitive):")
-    print("rank  layer  relative_gain  recovery_fraction")
+    print("rank  layer  relative_damage  int2_error_fraction")
     for row in sorted(
         result["layers"], key=lambda item: (float(item["hessian_rank"]), int(item["layer"]))
     ):
         print(
             f"{float(row['hessian_rank']):4.1f}  L{int(row['layer']):02d}  "
-            f"{float(row['relative_hessian_upgrade_gain']):13.8f}  "
-            f"{float(row['hessian_error_recovery_fraction']):17.6f}"
+            f"{float(row['relative_hessian_degradation_damage']):15.8f}  "
+            f"{float(row['hessian_damage_fraction_of_int2_error']):19.6f}"
         )
 
 

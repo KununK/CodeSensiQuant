@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-REPO_ROOT = SCRIPT_DIR.parents[1]
+REPO_ROOT = SCRIPT_DIR.parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from analyse.hessian_sensitivity.metrics import (  # noqa: E402
+from analyse.ranking_analysis.ranking_metrics import (  # noqa: E402
     average_ranks,
     kendall_tau_b,
     spearman_correlation,
@@ -29,7 +29,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--hessian-scores",
         type=Path,
-        default=SCRIPT_DIR / "cache/qwen25-coder-14b-gptq-int2-to-int4-magicoder-s32-t1024.json",
+        default=(
+            SCRIPT_DIR
+            / "hessian/qwen25-coder-14b-gptq-int2-to-int4-magicoder-s32-t1024.json"
+        ),
     )
     parser.add_argument(
         "--code-report",

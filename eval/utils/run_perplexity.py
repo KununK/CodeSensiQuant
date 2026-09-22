@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,10 @@ import torch
 import yaml
 from datasets import load_dataset
 from tqdm import tqdm
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from model_loading import load_model_and_tokenizer_from_config
 
@@ -84,17 +89,30 @@ def validate_config(config: dict[str, Any]) -> None:
     limit = config["run"].get("limit")
     if limit is not None and int(limit) < 1:
         raise ValueError("run.limit must be positive or null")
+    dataset = config["dataset"]
+    if "text_manifest" not in dataset and "path" not in dataset:
+        raise ValueError("dataset requires either path or text_manifest")
 
 
-def summary_matches_config(summary: dict[str, Any], config: dict[str, Any]) -> bool:
-    dataset_config = config["dataset"]
-    ppl_config = config["perplexity"]
-    expected_dataset = {
+def dataset_identity(dataset_config: dict[str, Any]) -> dict[str, Any]:
+    if "text_manifest" in dataset_config:
+        return {
+            "text_manifest": dataset_config["text_manifest"],
+            "text_split": dataset_config.get("text_split", "ppl_heldout"),
+            "add_special_tokens": bool(dataset_config.get("add_special_tokens", True)),
+        }
+    return {
         "path": dataset_config["path"],
         "name": dataset_config.get("name"),
         "split": dataset_config["split"],
         "add_special_tokens": bool(dataset_config.get("add_special_tokens", True)),
     }
+
+
+def summary_matches_config(summary: dict[str, Any], config: dict[str, Any]) -> bool:
+    dataset_config = config["dataset"]
+    ppl_config = config["perplexity"]
+    expected_dataset = dataset_identity(dataset_config)
     return (
         summary.get("schema") == "codesensiquant.perplexity.v1"
         and summary.get("model") == config["model"]["name_or_path"]
@@ -130,6 +148,27 @@ def input_device(model: Any) -> torch.device:
     if embeddings is not None and hasattr(embeddings, "weight"):
         return embeddings.weight.device
     return next(model.parameters()).device
+
+
+def load_corpus(dataset_config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    separator = dataset_config.get("separator", "\n\n")
+    if "text_manifest" in dataset_config:
+        from analyse.ranking_analysis.data import load_manifest
+
+        texts, metadata = load_manifest(
+            dataset_config["text_manifest"],
+            dataset_config.get("text_split", "ppl_heldout"),
+        )
+        return separator.join(texts), metadata
+
+    dataset = load_dataset(
+        dataset_config["path"], dataset_config.get("name"), split=dataset_config["split"]
+    )
+    text_column = dataset_config.get("text_column", "text")
+    if text_column not in dataset.column_names:
+        raise ValueError(f"Dataset is missing text column {text_column!r}: {dataset.column_names}")
+    texts = [str(text) for text in dataset[text_column]]
+    return separator.join(texts), {"num_texts": len(texts)}
 
 
 def evaluate_perplexity(
@@ -213,13 +252,7 @@ def main() -> None:
     )
 
     dataset_config = config["dataset"]
-    dataset = load_dataset(
-        dataset_config["path"], dataset_config.get("name"), split=dataset_config["split"]
-    )
-    text_column = dataset_config.get("text_column", "text")
-    if text_column not in dataset.column_names:
-        raise ValueError(f"Dataset is missing text column {text_column!r}: {dataset.column_names}")
-    corpus = dataset_config.get("separator", "\n\n").join(dataset[text_column])
+    corpus, corpus_metadata = load_corpus(dataset_config)
 
     started = time.time()
     model, tokenizer = load_model_and_tokenizer_from_config(config, DTYPES, build_quantization_config)
@@ -242,12 +275,8 @@ def main() -> None:
         "model": config["model"]["name_or_path"],
         "dtype": config["model"].get("dtype", "auto"),
         "quantization": config["quantization"].get("type", "none"),
-        "dataset": {
-            "path": dataset_config["path"],
-            "name": dataset_config.get("name"),
-            "split": dataset_config["split"],
-            "add_special_tokens": bool(dataset_config.get("add_special_tokens", True)),
-        },
+        "dataset": dataset_identity(dataset_config),
+        "corpus_metadata": corpus_metadata,
         "sequence_length": int(ppl_config.get("sequence_length", 2048)),
         "stride": int(ppl_config.get("stride", 2048)),
         "limit": config["run"].get("limit"),
@@ -256,7 +285,7 @@ def main() -> None:
     }
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(
-        f"WikiText-2 PPL: {summary['ppl']:.6f} | mean_nll={summary['mean_nll']:.8f} "
+        f"PPL: {summary['ppl']:.6f} | mean_nll={summary['mean_nll']:.8f} "
         f"tokens={summary['evaluated_tokens']} windows={summary['num_windows']}"
     )
     print(f"Wrote PPL result: {summary_path}")

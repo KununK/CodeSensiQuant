@@ -1194,6 +1194,71 @@ eval/outputs/perplexity/wikitext2/<profile>/ranking.md
 
 排名依据为相对 INT2 base 的 `delta_nll_vs_base`，正值表示单层恢复降低 NLL。
 
+### GSM8K 单层敏感度
+
+`qwen25_coder_14b_instruct_int2_magicoder_restore_int4_gsm8k.sh` 包含 GPTQ
+INT2 base、INT4 donor 和 48 个 INT2->INT4 单层恢复配置，共 50 组。评测使用
+`openai/gsm8k` 的 test split、固定 5-shot train 示例、greedy decoding 和数值
+Exact Match。首次下载数据时建议显式使用 Hugging Face 官方端点，因为部分镜像不包含
+该数据集。
+
+只评测 INT2/INT4 两个参考点时，使用独立的双基线 profile：
+
+```bash
+HF_ENDPOINT=https://huggingface.co \
+LIMIT=8 \
+MODEL_PROFILE=eval/profiles/sensitivity/qwen25_coder_14b_instruct_gptq_int2_int4_gsm8k.sh \
+  bash eval/batch/run_gsm8k.sh
+```
+
+正式运行 50 组配置时可以先使用 `LIMIT=512` 得到较快的层排名，最终论文结果应去掉
+`LIMIT`，覆盖 GSM8K test 的全部 1319 道题：
+
+```bash
+HF_ENDPOINT=https://huggingface.co \
+MODEL_PROFILE=eval/profiles/sensitivity/qwen25_coder_14b_instruct_int2_magicoder_restore_int4_gsm8k.sh \
+  bash eval/batch/run_gsm8k.sh
+```
+
+与 HumanEval/MBPP 一致，批量脚本只执行评测，每个模型的原始结果写入：
+
+```text
+eval/outputs/gsm8k/<run_name>/summary.json
+eval/outputs/gsm8k/<run_name>/results.jsonl
+eval/outputs/gsm8k/<run_name>/generations.jsonl
+```
+
+评测脚本不会自动生成层排名。需要在实验完成后单独分析时，再显式运行：
+
+```bash
+python eval/utils/summarize_gsm8k.py \
+  --root eval/outputs/gsm8k \
+  --base-run qwen25-coder-14b-instruct-gptq-int2-magicoder
+```
+
+该分析按相对 INT2 base 的 `delta_accuracy_vs_base` 排名，正值表示恢复该层后
+GSM8K Exact Match 提升；准确率相同的层使用平均排名。
+
+反向单层降级实验从 GPTQ INT4 出发，每次将一层替换为 INT2。去掉 `LIMIT`
+即可评测 GSM8K test 的全部 1319 道题：
+
+```bash
+CUDA_VISIBLE_DEVICES=1 \
+MODEL_PROFILE=eval/profiles/sensitivity/qwen25_coder_14b_instruct_int4_magicoder_degrade_int2_gsm8k.sh \
+  bash eval/batch/run_gsm8k.sh
+```
+
+完成后按相对 INT4 base 的准确率损失生成数学敏感度排名：
+
+```bash
+python eval/utils/summarize_gsm8k.py \
+  --root eval/outputs/gsm8k \
+  --output-dir eval/outputs/gsm8k/rankings/qwen25_coder_14b_int4_degrade_int2 \
+  --base-run qwen25-coder-14b-instruct-gptq-int4-magicoder \
+  --layer-regex 'degrade-l(\d+)-' \
+  --ranking-mode degrade
+```
+
 常规本地执行数据集：
 
 ```text

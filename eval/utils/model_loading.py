@@ -223,16 +223,20 @@ def parse_mixed_aqlm_group_spec(model_name: str) -> dict[str, Any]:
 
 def _resolve_model_path(path: str) -> str:
     local_path = Path(path)
-    if local_path.exists():
-        return str(local_path)
+    try:
+        if local_path.exists():
+            return str(local_path)
+    except OSError:
+        # Virtual model specs and long remote identifiers are not filesystem paths.
+        pass
     return path
 
 
 def _is_local_csq_checkpoint(path: str) -> bool:
     config_path = Path(path) / "config.json"
-    if not config_path.is_file():
-        return False
     try:
+        if not config_path.is_file():
+            return False
         config = json.loads(config_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
@@ -606,9 +610,13 @@ def load_model_and_tokenizer_from_config(
         else model_name
     )
     tokenizer_name = _resolve_model_path(tokenizer_name)
-    resolved_model_name = _resolve_model_path(model_name)
-    trust_remote_code = bool(model_cfg.get("trust_remote_code", False)) or _is_local_csq_checkpoint(
-        resolved_model_name
+    virtual_model_spec = any(
+        item is not None
+        for item in (mixed_spec, mixed_aqlm_spec, mixed_aqlm_group_spec, vptq_checkpoint)
+    )
+    resolved_model_name = model_name if virtual_model_spec else _resolve_model_path(model_name)
+    trust_remote_code = bool(model_cfg.get("trust_remote_code", False)) or (
+        not virtual_model_spec and _is_local_csq_checkpoint(resolved_model_name)
     )
 
     tokenizer = AutoTokenizer.from_pretrained(

@@ -45,7 +45,7 @@ block reconstruction loss
 + lambda2 * normalized_selector_score * sensitive module anchor loss
 ```
 
-位宽分配使用原始 logistic score 排序；辅助损失只对已选敏感模块生效，并把它们的排序归一化到 `[0.5, 1.0]`。两个系数均为 0 时，不创建 source/anchor layer 副本，也没有额外 hook 和缓存。
+位宽分配使用已验证 mixed selector 的 `logistic_score / sqrt(module_delta_bytes)` 排序；辅助损失只对已选敏感模块生效，并把它们的排序归一化到 `[0.5, 1.0]`。两个系数均为 0 时，不创建 source/anchor layer 副本，也没有额外 hook 和缓存。
 
 ## 转换为 HF 推理格式
 
@@ -152,6 +152,6 @@ python -m unittest -q codesensiquant.csq_v1.tests.test_core
 ```
 
 - 中断后增加 `--resume`，已有逐层文件会被加载并跳过。
-- `allocation.json` 记录每个模块的 raw score、归一化 loss weight、位宽和成本。
+- `allocation.json` 记录每个模块的 raw score、`score / sqrt(cost)` priority、归一化 loss weight、位宽和成本。
 - 可用 `--output-allocation PATH` 指定分配记录位置。
 - 可用 `--dry-run` 只完成模型结构检查、selector 推理和预算分配，不执行量化。

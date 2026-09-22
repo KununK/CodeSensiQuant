@@ -1,0 +1,37 @@
+run:
+  name: qwen25-coder-14b-instruct-gptq-int2-magicoder
+  output_dir: eval/outputs/gsm8k/qwen25-coder-14b-instruct-gptq-int2-magicoder
+  seed: 0
+  limit: null
+  resume: true
+
+dataset:
+  path: openai/gsm8k
+  name: main
+  split: test
+  few_shot_split: train
+  subset_seed: 0
+
+model:
+  name_or_path: quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-magicoder
+  dtype: auto
+  device_map: auto
+  trust_remote_code: false
+
+quantization:
+  type: none
+
+generation:
+  max_new_tokens: 512
+  do_sample: false
+  temperature: 0.0
+  top_p: 1.0
+  repetition_penalty: 1.0
+
+prompt:
+  use_chat_template: true
+  num_few_shot: 5
+  few_shot_seed: 0
+  system: You are a careful mathematical reasoning assistant.
+  question_template: "{question}"
+  instruction: "Solve the problem step by step. On the last line, write #### followed by only the final numeric answer."

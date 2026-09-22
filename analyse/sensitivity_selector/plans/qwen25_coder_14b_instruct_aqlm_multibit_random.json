@@ -1,0 +1,1027 @@
+{
+  "policy": "random_multibit_fixed_budget_v1",
+  "base1_dir": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+  "base2_dir": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf",
+  "donor4_dir": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf",
+  "tokenizer_dir": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf",
+  "params": 14769689600,
+  "base2_checkpoint_bytes": 6775759080,
+  "base2_bpw": 3.6700888175740674,
+  "target_bpw": 3.7,
+  "high_count": 32,
+  "random_seeds": [
+    0,
+    1,
+    2
+  ],
+  "runs": [
+    {
+      "name": "random-trit-top32-seed0",
+      "seed": 0,
+      "target_bpw": 3.7,
+      "bpw": 3.6992123501363223,
+      "checkpoint_bytes": 6829527272,
+      "promoted_to_4bit": [
+        {
+          "layer": 1,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 1,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 1,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 2,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 2,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 2,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 6,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 11,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 14,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 17,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 18,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 20,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 21,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 24,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 24,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 25,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 29,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 31,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 34,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 34,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 35,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 36,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 37,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 38,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 38,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 40,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 42,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 42,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 46,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 46,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 47,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 47,
+          "module": "self_attn.v_proj"
+        }
+      ],
+      "demoted_to_1bit": [
+        {
+          "layer": 0,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 0,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 1,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 3,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 3,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 4,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 4,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 6,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 7,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 7,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 8,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 8,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 12,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 13,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 13,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 14,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 15,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 16,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 17,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 18,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 18,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 19,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 19,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 19,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 20,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 20,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 22,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 22,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 22,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 22,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 23,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 24,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 24,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 27,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 27,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 27,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 27,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 28,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 29,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 29,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 29,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 30,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 30,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 31,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 31,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 32,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 33,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 36,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 37,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 38,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 41,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 43,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 43,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 45,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 47,
+          "module": "self_attn.q_proj"
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers=11;modules=mlp.down_proj;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers2=6,29,31,40;modules2=mlp.gate_proj;donor3=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers3=24;modules3=mlp.gate_proj,mlp.up_proj;donor4=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers4=21,36;modules4=mlp.up_proj;donor5=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers5=38;modules5=mlp.up_proj,mlp.down_proj;donor6=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers6=17-18,37;modules6=self_attn.k_proj;donor7=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers7=2;modules7=self_attn.k_proj,mlp.gate_proj,mlp.down_proj;donor8=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers8=20;modules8=self_attn.o_proj;donor9=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers9=14;modules9=self_attn.q_proj;donor10=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers10=34;modules10=self_attn.q_proj,mlp.down_proj;donor11=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers11=46;modules11=self_attn.q_proj,self_attn.v_proj;donor12=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers12=1;modules12=self_attn.q_proj,self_attn.v_proj,mlp.gate_proj;donor13=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers13=25,35;modules13=self_attn.v_proj;donor14=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers14=42,47;modules14=self_attn.v_proj,mlp.down_proj;donor15=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers15=1,36;modules15=mlp.down_proj;donor16=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers16=12,14;modules16=mlp.gate_proj;donor17=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers17=3;modules17=mlp.gate_proj,mlp.down_proj;donor18=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers18=23,37;modules18=mlp.up_proj;donor19=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers19=6,32,38,41;modules19=self_attn.k_proj;donor20=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers20=20,24;modules20=self_attn.k_proj,mlp.down_proj;donor21=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers21=19;modules21=self_attn.k_proj,self_attn.v_proj,mlp.up_proj;donor22=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers22=15-17,28;modules22=self_attn.o_proj;donor23=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers23=7;modules23=self_attn.o_proj,mlp.down_proj;donor24=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers24=8;modules24=self_attn.o_proj,mlp.gate_proj;donor25=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers25=30;modules25=self_attn.o_proj,mlp.up_proj;donor26=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers26=33,45,47;modules26=self_attn.q_proj;donor27=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers27=18,43;modules27=self_attn.q_proj,mlp.gate_proj;donor28=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers28=31;modules28=self_attn.q_proj,mlp.up_proj;donor29=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers29=22;modules29=self_attn.q_proj,self_attn.k_proj,mlp.up_proj,mlp.down_proj;donor30=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers30=27;modules30=self_attn.q_proj,self_attn.k_proj,self_attn.v_proj,mlp.up_proj;donor31=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers31=29;modules31=self_attn.q_proj,self_attn.v_proj,self_attn.o_proj;donor32=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers32=0;modules32=self_attn.v_proj,mlp.gate_proj;donor33=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers33=4,13;modules33=self_attn.v_proj,mlp.up_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf"
+    },
+    {
+      "name": "random-trit-top32-seed1",
+      "seed": 1,
+      "target_bpw": 3.7,
+      "bpw": 3.6997448135944575,
+      "checkpoint_bytes": 6830510312,
+      "promoted_to_4bit": [
+        {
+          "layer": 1,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 2,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 4,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 5,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 5,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 7,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 8,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 11,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 14,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 16,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 16,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 17,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 18,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 21,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 24,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 26,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 26,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 27,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 28,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 30,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 30,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 32,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 33,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 34,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 34,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 35,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 37,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 38,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 42,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 42,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 44,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 47,
+          "module": "mlp.down_proj"
+        }
+      ],
+      "demoted_to_1bit": [
+        {
+          "layer": 0,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 1,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 2,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 3,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 4,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 6,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 7,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 8,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 9,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 10,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 11,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 13,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 14,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 15,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 15,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 16,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 17,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 17,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 18,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 18,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 18,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 20,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 20,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 21,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 22,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 22,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 23,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 24,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 24,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 25,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 25,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 26,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 29,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 29,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 29,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 29,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 31,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 31,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 32,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 32,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 34,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 35,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 35,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 36,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 36,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 37,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 37,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 37,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 38,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 38,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 38,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 39,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 46,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 47,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 47,
+          "module": "self_attn.o_proj"
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers=1,4,11,44,47;modules=mlp.down_proj;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers2=14;modules2=mlp.gate_proj;donor3=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers3=7,17,21;modules3=mlp.up_proj;donor4=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers4=18,38;modules4=self_attn.k_proj;donor5=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers5=42;modules5=self_attn.k_proj,self_attn.o_proj;donor6=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers6=8,28,35,37;modules6=self_attn.o_proj;donor7=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers7=5;modules7=self_attn.o_proj,mlp.up_proj;donor8=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers8=2,24,27,33;modules8=self_attn.q_proj;donor9=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers9=34;modules9=self_attn.q_proj,mlp.down_proj;donor10=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers10=30;modules10=self_attn.q_proj,mlp.up_proj;donor11=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers11=32;modules11=self_attn.v_proj;donor12=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers12=26;modules12=self_attn.v_proj,mlp.down_proj;donor13=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers13=16;modules13=self_attn.v_proj,mlp.gate_proj;donor14=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers14=23;modules14=mlp.down_proj;donor15=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers15=4,9,39;modules15=mlp.gate_proj;donor16=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers16=15,25;modules16=mlp.gate_proj,mlp.down_proj;donor17=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers17=16;modules17=mlp.up_proj;donor18=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers18=24;modules18=mlp.up_proj,mlp.down_proj;donor19=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers19=6,8,46;modules19=self_attn.k_proj;donor20=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers20=20;modules20=self_attn.k_proj,mlp.gate_proj;donor21=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers21=29;modules21=self_attn.k_proj,self_attn.v_proj,self_attn.o_proj,mlp.up_proj;donor22=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers22=2,11,13;modules22=self_attn.o_proj;donor23=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers23=22;modules23=self_attn.o_proj,mlp.down_proj;donor24=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers24=47;modules24=self_attn.o_proj,mlp.up_proj;donor25=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers25=7,10,14,26;modules25=self_attn.q_proj;donor26=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers26=18;modules26=self_attn.q_proj,mlp.gate_proj,mlp.down_proj;donor27=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers27=32;modules27=self_attn.q_proj,self_attn.k_proj;donor28=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers28=35;modules28=self_attn.q_proj,self_attn.v_proj;donor29=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers29=37;modules29=self_attn.q_proj,self_attn.v_proj,mlp.down_proj;donor30=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers30=38;modules30=self_attn.q_proj,self_attn.v_proj,mlp.gate_proj;donor31=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers31=0-1,3,21,34;modules31=self_attn.v_proj;donor32=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers32=17,36;modules32=self_attn.v_proj,mlp.down_proj;donor33=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers33=31;modules33=self_attn.v_proj,mlp.gate_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf"
+    },
+    {
+      "name": "random-trit-top32-seed2",
+      "seed": 2,
+      "target_bpw": 3.7,
+      "bpw": 3.699988859346103,
+      "checkpoint_bytes": 6830960872,
+      "promoted_to_4bit": [
+        {
+          "layer": 5,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 8,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 9,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 9,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 11,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 13,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 14,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 17,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 18,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 19,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 19,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 21,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 22,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 22,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 23,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 23,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 24,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 25,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 26,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 27,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 28,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 31,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 32,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 34,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 35,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 40,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 40,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 43,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 45,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 46,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 46,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 47,
+          "module": "self_attn.o_proj"
+        }
+      ],
+      "demoted_to_1bit": [
+        {
+          "layer": 0,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 2,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 2,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 4,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 6,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 7,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 9,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 10,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 11,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 11,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 12,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 14,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 15,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 20,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 20,
+          "module": "self_attn.k_proj"
+        },
+        {
+          "layer": 23,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 24,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 25,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 25,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 26,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 26,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 28,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 28,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 30,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 32,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 33,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 33,
+          "module": "mlp.up_proj"
+        },
+        {
+          "layer": 36,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 37,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 37,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 37,
+          "module": "self_attn.v_proj"
+        },
+        {
+          "layer": 38,
+          "module": "self_attn.o_proj"
+        },
+        {
+          "layer": 42,
+          "module": "mlp.down_proj"
+        },
+        {
+          "layer": 42,
+          "module": "self_attn.q_proj"
+        },
+        {
+          "layer": 44,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 45,
+          "module": "mlp.gate_proj"
+        },
+        {
+          "layer": 46,
+          "module": "mlp.down_proj"
+        }
+      ],
+      "model": "mixed-aqlm:base=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf;donor=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers=21,27,43;modules=mlp.down_proj;donor2=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers2=5,11;modules2=mlp.gate_proj;donor3=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers3=18,26,31,45;modules3=mlp.up_proj;donor4=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers4=8,17,34;modules4=self_attn.k_proj;donor5=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers5=19;modules5=self_attn.k_proj,mlp.gate_proj;donor6=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers6=46;modules6=self_attn.k_proj,self_attn.o_proj;donor7=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers7=9;modules7=self_attn.k_proj,self_attn.v_proj;donor8=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers8=13,35,47;modules8=self_attn.o_proj;donor9=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers9=14,24,28;modules9=self_attn.q_proj;donor10=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers10=23;modules10=self_attn.q_proj,mlp.gate_proj;donor11=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers11=22;modules11=self_attn.q_proj,self_attn.o_proj;donor12=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers12=25,32;modules12=self_attn.v_proj;donor13=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-4bit-2x16-magicoder-hf;layers13=40;modules13=self_attn.v_proj,mlp.gate_proj;donor14=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers14=7,10,30,32,46;modules14=mlp.down_proj;donor15=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers15=12,44-45;modules15=mlp.gate_proj;donor16=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers16=26;modules16=mlp.gate_proj,mlp.down_proj;donor17=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers17=33;modules17=mlp.gate_proj,mlp.up_proj;donor18=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers18=0,9,24;modules18=mlp.up_proj;donor19=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers19=14;modules19=self_attn.k_proj;donor20=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers20=20;modules20=self_attn.k_proj,mlp.gate_proj;donor21=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers21=11;modules21=self_attn.k_proj,self_attn.o_proj;donor22=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers22=4,15,23,36,38;modules22=self_attn.o_proj;donor23=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers23=2,25;modules23=self_attn.o_proj,mlp.gate_proj;donor24=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers24=6;modules24=self_attn.q_proj;donor25=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers25=42;modules25=self_attn.q_proj,mlp.down_proj;donor26=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers26=28;modules26=self_attn.v_proj,mlp.down_proj;donor27=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf;layers27=37;modules27=self_attn.v_proj,mlp.gate_proj,mlp.down_proj;tokenizer=quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf"
+    }
+  ]
+}
