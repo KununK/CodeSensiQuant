@@ -1,0 +1,20 @@
+run:
+  seed: 0
+
+model:
+  name_or_path: Qwen/Qwen3-14B
+  trust_remote_code: false
+
+calibration:
+  source: hf_dataset
+  path: ise-uiuc/Magicoder-OSS-Instruct-75K-Instruction-Response
+  name: null
+  split: train
+  shuffle: true
+  use_chat_template: true
+  system_prompt: You are an expert Python programmer.
+  user_template: "{instruction}"
+  assistant_template: "{response}"
+
+quantization_defaults:
+  model_seqlen: 4096

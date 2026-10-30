@@ -173,6 +173,14 @@ run_basic_matrix() {
   shift 6
   local extra_args=("$@")
 
+  if [[ "${DISABLE_THINKING:-0}" == "1" ]]; then
+    case "$(basename "${runner}")" in
+      run_mbpp.py|run_mbppplus.py|run_bigcodebench.py) extra_args+=(--disable-thinking) ;;
+      run_humaneval.py|run_humanevalplus.py) ;; # These protocols use direct completion, not chat.
+      *) echo "DISABLE_THINKING is not supported for runner: ${runner}" >&2; return 2 ;;
+    esac
+  fi
+
   mkdir -p "eval/outputs/${output_subdir}" "eval/logs/${log_subdir}"
 
   for run_spec in "${RUN_SPECS[@]}"; do

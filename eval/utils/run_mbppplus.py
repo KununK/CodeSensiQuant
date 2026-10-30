@@ -80,6 +80,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--quantization", default=None, choices=sorted(QUANTIZATION_TYPES))
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--disable-thinking", action="store_true", help="Disable thinking in chat templates that support it.")
     parser.add_argument(
         "--no-resume",
         action="store_true",
@@ -97,6 +98,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
 
 
 def apply_overrides(cfg: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    if getattr(args, "disable_thinking", False):
+        cfg["prompt"]["enable_thinking"] = False
     if args.model is not None:
         cfg["model"]["name_or_path"] = args.model
     if args.dtype is not None:
@@ -451,6 +454,7 @@ def build_prompt(
         messages,
         tokenize=False,
         add_generation_prompt=True,
+        **({"enable_thinking": prompt_cfg["enable_thinking"]} if "enable_thinking" in prompt_cfg else {}),
     )
 
 
@@ -521,7 +525,7 @@ def build_candidate_source(task: dict[str, Any], completion: str, cfg: dict[str,
 def compile_status(source: str) -> tuple[bool, str]:
     try:
         compile(source, "<candidate>", "exec")
-    except SyntaxError as exc:
+    except (SyntaxError, MemoryError, RecursionError, OverflowError, ValueError) as exc:
         return False, f"{type(exc).__name__}: {exc}"
     return True, ""
 

@@ -16,6 +16,11 @@ ALL_LINEAR = (
     "mlp.down_proj",
 )
 
+# Structural bands were learned on a 48-layer Qwen model. Express them in
+# that reference coordinate system so other model depths can be mapped by
+# normalized layer position without changing any original Qwen feature.
+STRUCTURE_REFERENCE_LAYERS = 48
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -67,7 +72,7 @@ def module_param_count(module: str, cfg: dict[str, Any]) -> int:
     intermediate = int(cfg["intermediate_size"])
     num_heads = int(cfg["num_attention_heads"])
     num_kv_heads = int(cfg.get("num_key_value_heads", num_heads))
-    head_dim = hidden // num_heads
+    head_dim = int(cfg.get("head_dim", hidden // num_heads))
     kv_hidden = num_kv_heads * head_dim
 
     if module in {"self_attn.q_proj", "self_attn.o_proj"}:
@@ -90,6 +95,40 @@ def layer_bucket(layer: int, total_layers: int) -> str:
     if frac < 0.75:
         return "late_mid"
     return "late"
+
+
+def reference_layer_position(
+    layer: int,
+    total_layers: int,
+    reference_layers: int = STRUCTURE_REFERENCE_LAYERS,
+) -> float:
+    if total_layers <= 0:
+        raise ValueError(f"total_layers must be positive, got {total_layers}")
+    if layer < 0 or layer >= total_layers:
+        raise ValueError(f"layer {layer} is outside [0, {total_layers})")
+    if reference_layers <= 0:
+        raise ValueError(f"reference_layers must be positive, got {reference_layers}")
+    if total_layers == 1 or reference_layers == 1:
+        return 0.0
+    return layer * (reference_layers - 1) / (total_layers - 1)
+
+
+def structure_layer_features(layer: int, total_layers: int) -> dict[str, Any]:
+    reference_layer = reference_layer_position(layer, total_layers)
+    return {
+        "layer_norm_pos": layer / max(total_layers - 1, 1),
+        "layer_bucket": layer_bucket(layer, total_layers),
+        "reference_layer_pos": reference_layer,
+        # Half-integer boundaries preserve the original 48-layer checks and
+        # assign other depths to the nearest reference layer.
+        "is_early_layer": reference_layer < 9.5,
+        "is_left_edge": 12.5 <= reference_layer < 19.5,
+        "is_core": 19.5 <= reference_layer < 40.5,
+        "is_core_left": 19.5 <= reference_layer < 24.5,
+        "is_core_mid": 24.5 <= reference_layer < 34.5,
+        "is_core_right": 34.5 <= reference_layer < 40.5,
+        "is_right_edge": reference_layer >= 40.5,
+    }
 
 
 def selected_modules_for_item(item: dict[str, Any]) -> dict[tuple[int, str], dict[str, Any]]:
@@ -144,15 +183,7 @@ def row_for(
         "description": item.get("description"),
         "selected_full_layer": bool(selected_meta and selected_meta.get("selected_full_layer")),
         "features": {
-            "layer_norm_pos": layer / max(total_layers - 1, 1),
-            "layer_bucket": layer_bucket(layer, total_layers),
-            "is_early_layer": layer <= 9,
-            "is_left_edge": 13 <= layer <= 19,
-            "is_core": 20 <= layer <= 40,
-            "is_core_left": 20 <= layer <= 24,
-            "is_core_mid": 25 <= layer <= 34,
-            "is_core_right": 35 <= layer <= 40,
-            "is_right_edge": 41 <= layer <= 47,
+            **structure_layer_features(layer, total_layers),
             "module_kind": module_kind(module),
             "module_role": role,
             "is_q_proj": role == "q_proj",
@@ -211,4 +242,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

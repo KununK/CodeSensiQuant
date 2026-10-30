@@ -1,0 +1,21 @@
+run:
+  seed: 0
+
+model:
+  name_or_path: /data/vlm/.cache/huggingface/hub/models--Qwen--Qwen3-14B/snapshots/40c069824f4251a91eefaf281ebe4c544efd3e18
+  trust_remote_code: false
+
+calibration:
+  # Exact cached snapshot of ise-uiuc/Magicoder-OSS-Instruct-75K-Instruction-Response.
+  source: hf_dataset
+  path: /data/vlm/jlk/Quant/CodeSensiQuant/quant/cache/datasets/magicoder_instruction_response/1a1653016dcf0c0de15d5758c1d87095685622f6
+  name: null
+  split: train
+  shuffle: true
+  use_chat_template: true
+  system_prompt: You are an expert Python programmer.
+  user_template: "{instruction}"
+  assistant_template: "{response}"
+
+quantization_defaults:
+  model_seqlen: 4096

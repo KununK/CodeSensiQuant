@@ -1,0 +1,24 @@
+{
+  "schema": "selector_training_pipeline.v1",
+  "model_name": "Meta-Llama-3-8B-Instruct",
+  "base_dir": "quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder-hf",
+  "donor_dir": "quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder-hf",
+  "calibration": "quant/cache/aqlm/magicoder-llama3-8b-instruct-1024x4096.pth",
+  "calibration_features": "analyse/calibration_selector/cache/llama3-8b-aqlm1-to-aqlm2-magicoder-s32-t1024.json",
+  "feature_samples": 32,
+  "feature_tokens_per_sample": 1024,
+  "training_budget_fractions": [0.50, 0.65, 0.80, 0.90],
+  "candidates_per_budget": 12,
+  "dtype": "auto",
+  "seed": 0,
+  "epochs": 1000,
+  "lr": 0.05,
+  "weight_decay": 0.001,
+  "work_dir": "analyse/selector_training_pipeline/runs/llama3_8b_code",
+  "tasks": [
+    {"name": "humaneval", "runner": "eval/utils/run_humaneval.py", "config": "eval/utils/humaneval.yaml", "expected_size": 164},
+    {"name": "humanevalplus", "runner": "eval/utils/run_humanevalplus.py", "config": "eval/utils/humanevalplus.yaml", "expected_size": 164},
+    {"name": "mbpp", "runner": "eval/utils/run_mbpp.py", "config": "eval/utils/mbpp.yaml", "expected_size": 257},
+    {"name": "mbppplus", "runner": "eval/utils/run_mbppplus.py", "config": "eval/utils/mbppplus.yaml", "expected_size": 378}
+  ]
+}

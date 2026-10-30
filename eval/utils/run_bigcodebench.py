@@ -72,6 +72,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset-split", default=None)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--disable-thinking", action="store_true", help="Disable thinking in chat templates that support it.")
     parser.add_argument(
         "--no-resume",
         action="store_true",
@@ -89,6 +90,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
 
 
 def apply_overrides(cfg: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    if getattr(args, "disable_thinking", False):
+        cfg["prompt"]["enable_thinking"] = False
     if args.model is not None:
         cfg["model"]["name_or_path"] = args.model
     if args.dtype is not None:
@@ -275,7 +278,8 @@ def build_prompt(task: dict[str, Any], tokenizer: Any, cfg: dict[str, Any]) -> s
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": user_prompt.rstrip()})
-    return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    kwargs = {"enable_thinking": prompt_cfg["enable_thinking"]} if "enable_thinking" in prompt_cfg else {}
+    return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
 
 
 def generate_completion(model: Any, tokenizer: Any, prompt: str, cfg: dict[str, Any]) -> str:
@@ -362,7 +366,7 @@ def build_candidate_source(task: dict[str, Any], raw_generation: str, cfg: dict[
 def compile_status(source: str) -> tuple[bool, str]:
     try:
         compile(source, "<candidate>", "exec")
-    except SyntaxError as exc:
+    except (SyntaxError, MemoryError, RecursionError, OverflowError, ValueError) as exc:
         return False, f"{type(exc).__name__}: {exc}"
     return True, ""
 
@@ -414,6 +418,8 @@ def run_tests(task: dict[str, Any], source: str, cfg: dict[str, Any]) -> dict[st
                 [sys.executable, "-I", str(program_path)],
                 cwd=tmpdir,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=timeout_seconds,

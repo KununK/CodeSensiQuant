@@ -278,7 +278,7 @@ def build_candidate_source(task: dict[str, Any], completion: str, cfg: dict[str,
 def compile_status(source: str) -> tuple[bool, str]:
     try:
         compile(source, "<candidate>", "exec")
-    except SyntaxError as exc:
+    except (SyntaxError, MemoryError, RecursionError, OverflowError, ValueError) as exc:
         return False, f"{type(exc).__name__}: {exc}"
     return True, ""
 

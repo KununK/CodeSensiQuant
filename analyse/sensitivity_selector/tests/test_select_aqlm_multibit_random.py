@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import unittest
+import argparse
+import json
+import tempfile
+from pathlib import Path
 
+from analyse.sensitivity_selector.select_aqlm_baselines import resolve_target_bpws
 from analyse.sensitivity_selector.select_aqlm_multibit_random import select_random_trit
 
 
@@ -54,6 +59,13 @@ class RandomMultibitSelectionTest(unittest.TestCase):
         high1, low1, _ = select_random_trit(**common, seed=1)
 
         self.assertNotEqual((high0, low0), (high1, low1))
+
+    def test_baseline_targets_can_be_reused_from_selector_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            plan = Path(directory) / "selector.json"
+            plan.write_text(json.dumps({"targets": [3.42, 3.87]}), encoding="utf-8")
+            args = argparse.Namespace(target_bpw=[3.42], target_plan=str(plan))
+            self.assertEqual(resolve_target_bpws(args), [3.42, 3.87])
 
 
 if __name__ == "__main__":

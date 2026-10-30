@@ -133,13 +133,25 @@ def bool_float(value: Any) -> float:
 
 def feature_dict(row: dict[str, Any]) -> dict[str, float]:
     f = row["features"]
+    selector_target_bpw = float(
+        row.get("selector_target_bpw", f.get("selector_target_bpw", row["target_bpw"]))
+    )
+    selector_target_budget_bpw = float(
+        f.get("selector_target_budget_bpw", f.get("target_budget_bpw", 0.0))
+    )
+    selector_module_param_count = float(
+        f.get("selector_module_param_count", f["module_param_count"])
+    )
+    selector_module_delta_mib = float(
+        f.get("selector_module_delta_mib", f.get("module_delta_mib", 0.0))
+    )
     result: dict[str, float] = {
-        "target_bpw": float(row["target_bpw"]),
-        "target_budget_bpw": float(f.get("target_budget_bpw", 0.0)),
+        "target_bpw": selector_target_bpw,
+        "target_budget_bpw": selector_target_budget_bpw,
         "layer_norm_pos": float(f["layer_norm_pos"]),
-        "module_param_log10": math.log10(max(float(f["module_param_count"]), 1.0)),
+        "module_param_log10": math.log10(max(selector_module_param_count, 1.0)),
         "module_delta_bpw": float(f.get("module_delta_bpw", 0.0)),
-        "module_delta_mib_log10": math.log10(max(float(f.get("module_delta_mib", 0.0)), 1e-6)),
+        "module_delta_mib_log10": math.log10(max(selector_module_delta_mib, 1e-6)),
         "ranker_selected": bool_float(f.get("ranker_selected", False)),
         "ranker_priority_norm": float(f.get("ranker_priority_norm", 1.0)),
         "ranker_min_target_bpw": float(f.get("ranker_min_target_bpw", 0.0)),

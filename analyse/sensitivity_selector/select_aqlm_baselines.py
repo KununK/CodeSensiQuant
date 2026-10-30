@@ -49,8 +49,13 @@ def parse_args() -> argparse.Namespace:
         "--target-bpw",
         action="append",
         type=float,
-        required=True,
+        default=[],
         help="Target effective BPW. Repeat to generate multiple budgets.",
+    )
+    parser.add_argument(
+        "--target-plan",
+        default="",
+        help="Optional selector plan JSON whose physical target BPWs should be reused.",
     )
     parser.add_argument("--profile-name", required=True)
     parser.add_argument("--run-prefix", required=True)
@@ -69,6 +74,13 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="Random seed for random_modules. Repeat for multiple random controls.",
     )
+    parser.add_argument(
+        "--random-trial-labels", action="store_true",
+        help="Number random controls by trial (0, 1, ...), retaining the actual seed in each name and plan.",
+    )
+    parser.add_argument("--experiment-tag", default="", help="Recorded batch identity; does not change the RNG.")
+    parser.add_argument("--target-decimals", type=int, choices=(2, 4), default=4,
+                        help="Target precision in run names; does not round the allocation budget.")
     parser.add_argument(
         "--strategy",
         action="append",
@@ -166,6 +178,17 @@ def random_modules_candidate(
         expected_wt=0.0,
         replacements=selected_keys_to_replacements(selected),
     )
+
+
+def resolve_target_bpws(args: argparse.Namespace) -> list[float]:
+    targets = list(args.target_bpw)
+    if args.target_plan:
+        plan = json.loads(Path(args.target_plan).read_text(encoding="utf-8"))
+        targets.extend(float(value) for value in plan.get("targets", []))
+    targets = sorted(set(targets))
+    if not targets:
+        raise ValueError("Provide at least one --target-bpw or --target-plan")
+    return targets
 
 
 def contiguous_from_tail_candidate(
@@ -340,34 +363,45 @@ def make_baseline_items(args: argparse.Namespace) -> dict[str, Any]:
         for layer in range(num_layers)
     }
 
+    targets = resolve_target_bpws(args)
+    digits = getattr(args, "target_decimals", 4)
+    if len({f"{target:.{digits}f}" for target in targets}) != len(targets):
+        raise ValueError("Targets collide at the requested run-name precision")
     selected: list[dict[str, Any]] = []
-    for target_bpw in sorted(set(args.target_bpw)):
+    for target_bpw in targets:
         target_bytes = int(target_bpw * params / 8)
         target_budget = max(target_bytes - base_total, 0)
         for strategy in strategies:
             if strategy == "random_modules":
-                for random_seed in random_seeds:
+                for trial, random_seed in enumerate(random_seeds):
                     candidate = random_modules_candidate(
                         target_bpw=target_bpw,
                         target_budget=target_budget,
                         units=units,
                         seed=random_seed,
                     )
-                    selected.append(
-                        evaluate_candidate(
-                            candidate=candidate,
-                            target_bpw=target_bpw,
-                            base_dir=args.base_dir,
-                            donor_dir=args.donor_dir,
-                            tokenizer_dir=tokenizer_dir,
-                            params=params,
-                            base_total=base_total,
-                            base_layer_bytes=base_layer_bytes,
-                            donor_layer_bytes=donor_layer_bytes,
-                            base_module_bytes=base_module_bytes,
-                            donor_module_bytes=donor_module_bytes,
+                    if getattr(args, "random_trial_labels", False):
+                        candidate = Candidate(
+                            name=f"baseline-random-modules-trial{trial}-seed{random_seed}",
+                            family=candidate.family, description=candidate.description,
+                            expected_wt=candidate.expected_wt, replacements=candidate.replacements,
                         )
+                    item = evaluate_candidate(
+                        candidate=candidate,
+                        target_bpw=target_bpw,
+                        base_dir=args.base_dir,
+                        donor_dir=args.donor_dir,
+                        tokenizer_dir=tokenizer_dir,
+                        params=params,
+                        base_total=base_total,
+                        base_layer_bytes=base_layer_bytes,
+                        donor_layer_bytes=donor_layer_bytes,
+                        base_module_bytes=base_module_bytes,
+                        donor_module_bytes=donor_module_bytes,
                     )
+                    item.update(random_trial=trial, random_seed=random_seed,
+                                rng_seed=f"{random_seed}:{target_bpw:.6f}")
+                    selected.append(item)
                 continue
             elif strategy == "contiguous_from_tail":
                 candidate = contiguous_from_tail_candidate(
@@ -415,14 +449,18 @@ def make_baseline_items(args: argparse.Namespace) -> dict[str, Any]:
         "donor_dir": args.donor_dir,
         "tokenizer_dir": tokenizer_dir,
         "params": params,
-        "targets": sorted(set(args.target_bpw)),
+        "targets": targets,
         "strategies": strategies,
         "random_seeds": random_seeds,
+        "random_trial_labels": getattr(args, "random_trial_labels", False),
+        "experiment_tag": getattr(args, "experiment_tag", ""),
+        "target_decimals": digits,
         "selected": selected,
     }
 
 
 def write_profile(plan: dict[str, Any], args: argparse.Namespace) -> None:
+    digits = plan.get("target_decimals", 4)
     lines = [
         "#!/usr/bin/env bash",
         "",
@@ -437,16 +475,26 @@ def write_profile(plan: dict[str, Any], args: argparse.Namespace) -> None:
     ]
 
     used_names: dict[str, int] = {}
+    if plan.get("experiment_tag"):
+        lines.insert(-1, f"# Experiment batch: {plan['experiment_tag']}")
+    if plan.get("random_trial_labels"):
+        lines.insert(-1, "# Trial numbers are display indices, not RNG seeds; actual seeds are retained in run names.")
     for item in plan["selected"]:
         count = used_names.get(item["name"], 0)
         used_names[item["name"]] = count + 1
         suffix = item["name"] if count == 0 else f"{item['name']}-dup{count + 1}"
-        run_name = f"{args.run_prefix}-target{item['target_bpw']:.4f}-{suffix}"
+        run_name = f"{args.run_prefix}-target{item['target_bpw']:.{digits}f}-{suffix}"
         lines.append("  " + quote_bash(f"{run_name}|{item['model']}|auto|none"))
-        lines.append(
-            f"  # selected_bpw={item['bpw']:.4f} "
-            f"family={item['family']} description={item['description']}"
-        )
+        if "random_seed" in item:
+            lines.append(f"  # random_trial={item['random_trial']} actual_seed={item['random_seed']} "
+                         f"rng_seed={item['rng_seed']}")
+        if digits == 2:
+            lines.append(f"  # target_bpw={item['target_bpw']:.2f} estimated_bpw={item['bpw']:.6f} family={item['family']}")
+        else:
+            lines.append(
+                f"  # selected_bpw={item['bpw']:.4f} "
+                f"family={item['family']} description={item['description']}"
+            )
     lines.append(")")
     lines.append("")
 
@@ -467,8 +515,8 @@ def main() -> None:
 
     for item in plan["selected"]:
         print(
-            f"target={item['target_bpw']:.4f} {item['name']} "
-            f"bpw={item['bpw']:.4f} family={item['family']}"
+            f"target={item['target_bpw']:.{plan['target_decimals']}f} {item['name']} "
+            f"estimated_bpw={item['bpw']:.6f} family={item['family']}"
         )
     print(f"Wrote baseline selector plan: {output_plan}")
     print(f"Wrote eval profile: {args.output_profile}")

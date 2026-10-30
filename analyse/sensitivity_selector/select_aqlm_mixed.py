@@ -305,6 +305,16 @@ def infer_params(base_dir: str | Path) -> int:
     num_layers = int(cfg["num_hidden_layers"])
     num_attention_heads = int(cfg["num_attention_heads"])
     num_key_value_heads = int(cfg.get("num_key_value_heads", num_attention_heads))
+    if cfg.get("model_type") == "qwen3":
+        # Qwen3 adds per-head Q/K norms and can use an explicit attention head size.
+        head_dim = int(cfg.get("head_dim", hidden // num_attention_heads))
+        q_hidden = num_attention_heads * head_dim
+        kv_hidden = num_key_value_heads * head_dim
+        linears = 2 * hidden * q_hidden + 2 * hidden * kv_hidden + 3 * hidden * intermediate
+        biases = q_hidden + 2 * kv_hidden + hidden if cfg.get("attention_bias", False) else 0
+        norms = 2 * hidden + 2 * head_dim
+        embeddings = vocab_size * hidden * (1 if cfg.get("tie_word_embeddings", False) else 2)
+        return embeddings + num_layers * (linears + biases + norms) + hidden
     head_dim = hidden // num_attention_heads
     kv_hidden = num_key_value_heads * head_dim
 

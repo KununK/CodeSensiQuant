@@ -248,3 +248,200 @@ CUDA_VISIBLE_DEVICES=1 python eval/utils/model_size_report.py \
 - target BPW / budget 特征。
 
 随后直接加载已经训练好的 selector model，对每个 layer/module 打分，再按目标 BPW 贪心选择需要从 base 恢复到 donor 的模块。这样跨模型时只需要一次低成本 calibration feature collection，不需要先跑完整 4-data 搜索 oracle 组合。
+
+## 8. Llama 3 8B 跨模型验证
+
+跨模型验证固定使用不含 bookkeeping feature 的 selector：
+
+```text
+analyse/calibration_selector/models/feature_ablation/structure_calibration.json
+```
+
+该模型只使用归一化结构特征、预算/成本特征和 calibration behavior。32 层 Llama 的结构位置会映射到训练时的 48 层参考坐标；selector 的 BPW 条件也按 1-bit 到 2-bit 的预算比例映射，因此不会把 Qwen 14B 的绝对模型尺寸直接作为 Llama 输入。
+
+### 8.1 FP16 smoke test
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+LIMIT=16 \
+FORCE_RERUN=1 \
+MODEL_PROFILE=eval/profiles/llama3_8b_instruct.sh \
+bash eval/batch/run_4data.sh \
+  2>&1 | tee eval/logs/batch/llama3_8b_instruct_fp16_smoke.log
+```
+
+### 8.2 生成 Llama calibration tokens
+
+```bash
+LLAMA3_MODEL=/data/vlm/.cache/huggingface/hub/models--meta-llama--Meta-Llama-3-8B-Instruct/snapshots/8afb486c1db24fe5011ec46dfbe5b5dccdb575c2
+
+python quant/make_aqlm_calibration.py \
+  --config quant/gptq_llama3_8b_instruct_magicoder.yaml \
+  --model "${LLAMA3_MODEL}" \
+  --output quant/cache/aqlm/magicoder-llama3-8b-instruct-1024x4096.pth \
+  --num-samples 1024 \
+  --model-seqlen 4096 \
+  --source-samples 8192 \
+  --seed 0 \
+  --overwrite
+```
+
+### 8.3 标准 1-bit 与 2-bit checkpoint
+
+以下命令在 AQLM 量化环境运行，超参数与 Qwen 主实验保持一致，只替换 source model 和 calibration tokens：
+
+```bash
+cd /data/vlm/jlk/Quant/AQLM
+source /data/vlm/jlk/switch-cuda.sh 12.6
+conda activate /data/vlm/jlk/conda_envs/aqlm
+
+LLAMA3_MODEL=/data/vlm/.cache/huggingface/hub/models--meta-llama--Meta-Llama-3-8B-Instruct/snapshots/8afb486c1db24fe5011ec46dfbe5b5dccdb575c2
+CALIBRATION=/data/vlm/jlk/Quant/CodeSensiQuant/quant/cache/aqlm/magicoder-llama3-8b-instruct-1024x4096.pth
+OUTPUT_ROOT=/data/vlm/jlk/Quant/CodeSensiQuant/quant/outputs/aqlm
+
+CUDA_VISIBLE_DEVICES=0 python main.py "${LLAMA3_MODEL}" "${CALIBRATION}" \
+  --save "${OUTPUT_ROOT}/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder" \
+  --num_codebooks=1 \
+  --nbits_per_codebook=8 \
+  --in_group_size=8 \
+  --nsamples=1024 \
+  --val_size=0 \
+  --model_seqlen=4096 \
+  --relative_mse_tolerance=.05 \
+  --finetune_batch_size=4 \
+  --finetune_max_epochs=1 \
+  --finetune_early_stop=1 \
+  --finetune_keep_best \
+  --local_batch_size=1 \
+  --offload_activations \
+  --attn_implementation=eager \
+  --dtype=bfloat16 \
+  --resume \
+  --skip_eval
+
+CUDA_VISIBLE_DEVICES=1 python main.py "${LLAMA3_MODEL}" "${CALIBRATION}" \
+  --save "${OUTPUT_ROOT}/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder" \
+  --num_codebooks=1 \
+  --nbits_per_codebook=16 \
+  --in_group_size=8 \
+  --nsamples=1024 \
+  --val_size=0 \
+  --model_seqlen=4096 \
+  --relative_mse_tolerance=.05 \
+  --finetune_batch_size=4 \
+  --finetune_max_epochs=1 \
+  --finetune_early_stop=1 \
+  --finetune_keep_best \
+  --local_batch_size=1 \
+  --offload_activations \
+  --attn_implementation=eager \
+  --dtype=bfloat16 \
+  --resume \
+  --skip_eval
+```
+
+转换为 Transformers/AQLM 推理 checkpoint：
+
+```bash
+python convert_to_hf.py \
+  "${LLAMA3_MODEL}" \
+  "${OUTPUT_ROOT}/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder" \
+  "${OUTPUT_ROOT}/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder-hf" \
+  --save_safetensors \
+  --save_tokenizer
+
+python convert_to_hf.py \
+  "${LLAMA3_MODEL}" \
+  "${OUTPUT_ROOT}/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder" \
+  "${OUTPUT_ROOT}/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder-hf" \
+  --save_safetensors \
+  --save_tokenizer
+```
+
+### 8.4 收集 drift 并执行 frozen selector
+
+回到 CodeSensiQuant 环境：
+
+```bash
+cd /data/vlm/jlk/Quant/CodeSensiQuant
+source /data/vlm/jlk/switch-cuda.sh 12.6
+source .venv/bin/activate
+
+CUDA_VISIBLE_DEVICES=0 python analyse/calibration_selector/collect_module_features.py \
+  --base quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --donor quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --calibration quant/cache/aqlm/magicoder-llama3-8b-instruct-1024x4096.pth \
+  --output analyse/calibration_selector/cache/llama3-8b-aqlm1-to-aqlm2-magicoder-s32-t1024.json \
+  --num-samples 32 \
+  --tokens-per-sample 1024 \
+  --dtype auto \
+  --overwrite \
+  2>&1 | tee analyse/calibration_selector/logs/llama3-8b-aqlm1-to-aqlm2-magicoder-s32-t1024.log
+
+python analyse/calibration_selector/build_inference_table.py \
+  --base-dir quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --donor-dir quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --calibration-features analyse/calibration_selector/cache/llama3-8b-aqlm1-to-aqlm2-magicoder-s32-t1024.json \
+  --selector-target-bpw 3.20 \
+  --selector-target-bpw 3.48 \
+  --model-name Meta-Llama-3-8B-Instruct \
+  --output analyse/calibration_selector/tables/llama3_8b_instruct_aqlm_calibration_selector_inference.jsonl \
+  --overwrite
+
+python analyse/learnable_selector/select_aqlm_learnable.py \
+  --table analyse/calibration_selector/tables/llama3_8b_instruct_aqlm_calibration_selector_inference.jsonl \
+  --model analyse/calibration_selector/models/feature_ablation/structure_calibration.json \
+  --base-dir quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --donor-dir quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --profile-name llama3_8b_instruct_aqlm_calibration_selector_zero_shot \
+  --run-prefix llama3-8b-instruct-aqlm-calibration-selector-zero-shot \
+  --output-profile eval/profiles/sensitivity/llama3_8b_instruct_aqlm_calibration_selector_zero_shot.sh \
+  --output-plan analyse/calibration_selector/plans/llama3_8b_instruct_aqlm_calibration_selector_zero_shot.json
+```
+
+这里没有 oracle label，也没有在 Llama 上重新训练 selector。`3.20/3.48` 是 Qwen selector 的预算条件锚点；脚本会按相同 1-bit 到 2-bit 预算比例自动换算为 Llama 的实际 target BPW。
+
+### 8.5 随机对照与完整评测
+
+随机对照直接读取 selector plan 中的 Llama 实际 BPW，确保预算一致：
+
+```bash
+python analyse/sensitivity_selector/select_aqlm_baselines.py \
+  --base-dir quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder-hf \
+  --donor-dir quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder-hf \
+  --target-plan analyse/calibration_selector/plans/llama3_8b_instruct_aqlm_calibration_selector_zero_shot.json \
+  --strategy random_modules \
+  --random-seed 0 \
+  --random-seed 1 \
+  --random-seed 2 \
+  --profile-name llama3_8b_instruct_aqlm_random_modules \
+  --run-prefix llama3-8b-instruct-aqlm-random-modules \
+  --output-profile eval/profiles/sensitivity/llama3_8b_instruct_aqlm_random_modules.sh \
+  --output-plan analyse/calibration_selector/plans/llama3_8b_instruct_aqlm_random_modules.json
+
+CUDA_VISIBLE_DEVICES=0 \
+MODEL_PROFILE=eval/profiles/sensitivity/llama3_8b_instruct_aqlm_calibration_selector_zero_shot.sh \
+bash eval/batch/run_4data.sh \
+  2>&1 | tee eval/logs/batch/llama3_8b_instruct_aqlm_calibration_selector_zero_shot.log
+
+CUDA_VISIBLE_DEVICES=1 \
+MODEL_PROFILE=eval/profiles/sensitivity/llama3_8b_instruct_aqlm_random_modules.sh \
+bash eval/batch/run_4data.sh \
+  2>&1 | tee eval/logs/batch/llama3_8b_instruct_aqlm_random_modules.log
+```
+
+实际 BPW 统计：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python eval/utils/model_size_report.py \
+  --profile eval/profiles/sensitivity/llama3_8b_instruct_aqlm_calibration_selector_zero_shot.sh \
+  --output eval/outputs/model_size/llama3_8b_instruct_aqlm_calibration_selector_zero_shot.csv \
+  --json-output eval/outputs/model_size/llama3_8b_instruct_aqlm_calibration_selector_zero_shot.json \
+  --measure-runtime-load
+
+CUDA_VISIBLE_DEVICES=1 python eval/utils/model_size_report.py \
+  --profile eval/profiles/sensitivity/llama3_8b_instruct_aqlm_random_modules.sh \
+  --output eval/outputs/model_size/llama3_8b_instruct_aqlm_random_modules.csv \
+  --json-output eval/outputs/model_size/llama3_8b_instruct_aqlm_random_modules.json \
+  --measure-runtime-load
+```

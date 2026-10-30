@@ -15,11 +15,11 @@ if str(REPO_ROOT) not in sys.path:
 
 from analyse.sensitivity_selector.export_labels import (  # noqa: E402
     ALL_LINEAR,
-    layer_bucket,
     module_kind,
     module_param_count,
     module_role,
     selected_modules_for_item,
+    structure_layer_features,
 )
 from analyse.sensitivity_selector.select_aqlm_mixed import (  # noqa: E402
     infer_params,
@@ -230,15 +230,7 @@ def probe_scores(paths: list[Path]) -> dict[int, dict[str, float]]:
 def module_features(layer: int, module: str, total_layers: int, cfg: dict[str, Any]) -> dict[str, Any]:
     role = module_role(module)
     return {
-        "layer_norm_pos": layer / max(total_layers - 1, 1),
-        "layer_bucket": layer_bucket(layer, total_layers),
-        "is_early_layer": layer <= 9,
-        "is_left_edge": 13 <= layer <= 19,
-        "is_core": 20 <= layer <= 40,
-        "is_core_left": 20 <= layer <= 24,
-        "is_core_mid": 25 <= layer <= 34,
-        "is_core_right": 35 <= layer <= 40,
-        "is_right_edge": 41 <= layer <= 47,
+        **structure_layer_features(layer, total_layers),
         "module_kind": module_kind(module),
         "module_role": role,
         "is_q_proj": role == "q_proj",

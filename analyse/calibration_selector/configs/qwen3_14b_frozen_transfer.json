@@ -1,0 +1,20 @@
+{
+  "model_name": "Qwen3-14B",
+  "source_base": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+  "source_donor": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf",
+  "base": "quant/outputs/aqlm/qwen-qwen3-14b-aqlm-1bit-1x8-magicoder-formal-hf",
+  "donor": "quant/outputs/aqlm/qwen-qwen3-14b-aqlm-2bit-1x16-magicoder-formal-hf",
+  "fp16": "/data/vlm/.cache/huggingface/hub/models--Qwen--Qwen3-14B/snapshots/40c069824f4251a91eefaf281ebe4c544efd3e18",
+  "drift": "analyse/calibration_selector/cache/qwen3-14b-aqlm1-to-aqlm2-magicoder-s32-t1024.json",
+  "selector_anchors": [3.20, 3.48],
+  "selectors": {
+    "logistic": "analyse/calibration_selector/models/qwen25_coder_14b_instruct_aqlm_calibration_selector_s32_t1024_logreg.json",
+    "mlp_rank": "analyse/selector_training_pipeline/runs/qwen25_coder_14b_code-mlp_rank/selector.json"
+  },
+  "random_seeds": [1, 2, 3],
+  "profile_name": "qwen3_14b_aqlm_selector_transfer",
+  "run_prefix": "qwen3-14b-aqlm-qwen25-transfer",
+  "output_table": "analyse/calibration_selector/tables/qwen3_14b_frozen_selector_inference.jsonl",
+  "output_plan": "analyse/calibration_selector/plans/qwen3_14b_frozen_selector_transfer.json",
+  "output_profile": "eval/profiles/sensitivity/qwen3_14b_aqlm_selector_transfer.sh"
+}

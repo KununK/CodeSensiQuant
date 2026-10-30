@@ -37,7 +37,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-dir", required=True)
     parser.add_argument("--donor-dir", required=True)
     parser.add_argument("--tokenizer-dir", default="")
-    parser.add_argument("--target-bpw", action="append", type=float, required=True)
+    parser.add_argument(
+        "--target-bpw",
+        action="append",
+        type=float,
+        default=[],
+        help="Physical target BPW. Defaults to all target BPWs present in the table.",
+    )
     parser.add_argument("--profile-name", required=True)
     parser.add_argument("--run-prefix", required=True)
     parser.add_argument("--output-profile", required=True)
@@ -86,11 +92,12 @@ def template_rows(rows: list[dict[str, Any]], target_bpw: float) -> list[dict[st
             continue
         item = json.loads(json.dumps(row))
         item["target_bpw"] = target_bpw
-        item["features"]["target_bpw"] = target_bpw
-        item["features"]["target_budget_bpw"] = max(
-            target_bpw - float(item["features"].get("base_bpw", 0.0)),
-            0.0,
-        )
+        if "selector_target_bpw" not in item:
+            item["features"]["target_bpw"] = target_bpw
+            item["features"]["target_budget_bpw"] = max(
+                target_bpw - float(item["features"].get("base_bpw", 0.0)),
+                0.0,
+            )
         result.append(item)
     return result
 
@@ -154,6 +161,7 @@ def main() -> None:
     args = parse_args()
     tokenizer_dir = args.tokenizer_dir or args.base_dir
     rows = read_jsonl(args.table)
+    targets = sorted(set(args.target_bpw)) or sorted({float(row["target_bpw"]) for row in rows})
     model_data = json.loads(Path(args.model).read_text(encoding="utf-8"))
     params = infer_params(args.base_dir)
     base_total = local_weight_bytes(args.base_dir)
@@ -163,7 +171,7 @@ def main() -> None:
     donor_module_bytes = safetensors_layer_module_bytes(args.donor_dir)
 
     selected_items = []
-    for target in sorted(set(args.target_bpw)):
+    for target in targets:
         target_rows = template_rows(rows, target)
         scored = score_rows(target_rows, model_data)
         selected, selected_rows = select_modules(
@@ -192,6 +200,7 @@ def main() -> None:
                 "family": candidate.family,
                 "description": candidate.description,
                 "target_bpw": target,
+                "selector_target_bpw": target_rows[0].get("selector_target_bpw", target),
                 "bpw": checkpoint_bytes * 8 / params,
                 "checkpoint_bytes": checkpoint_bytes,
                 "checkpoint_gib": checkpoint_bytes / 1024**3,
@@ -213,7 +222,7 @@ def main() -> None:
         "tokenizer_dir": tokenizer_dir,
         "params": params,
         "sort_by": args.sort_by,
-        "targets": sorted(set(args.target_bpw)),
+        "targets": targets,
         "selected": selected_items,
     }
     output_plan = Path(args.output_plan)

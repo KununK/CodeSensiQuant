@@ -25,6 +25,11 @@ def parse_args() -> argparse.Namespace:
         default="quant/gptq_qwen25_coder_14b_instruct_magicoder.yaml",
         help="GPTQ-style YAML whose model/calibration formatting should be reused.",
     )
+    parser.add_argument(
+        "--model",
+        default="",
+        help="Optional tokenizer/model path override, useful for an offline local snapshot.",
+    )
     parser.add_argument("--output", required=True, help="Output .pth path.")
     parser.add_argument(
         "--num-samples",
@@ -222,10 +227,12 @@ def main() -> None:
     )
     source_samples = int(args.source_samples or max(args.num_samples * 8, args.num_samples))
 
+    model_path = args.model or model_cfg["name_or_path"]
     tokenizer = AutoTokenizer.from_pretrained(
-        model_cfg["name_or_path"],
+        model_path,
         use_fast=args.use_fast_tokenizer,
         trust_remote_code=bool(model_cfg.get("trust_remote_code", False)),
+        local_files_only=bool(args.model),
     )
 
     texts = iter_formatted_texts(tokenizer, calib_cfg, source_samples, seed)
@@ -247,7 +254,7 @@ def main() -> None:
 
     meta = {
         "config": str(args.config),
-        "model": model_cfg["name_or_path"],
+        "model": model_path,
         "calibration_source": calib_cfg.get("source", "hf_dataset"),
         "calibration_path": calib_cfg.get("path") or calib_cfg.get("jsonl_path"),
         "num_samples": len(sequences),

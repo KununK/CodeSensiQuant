@@ -1,0 +1,20 @@
+run:
+  seed: 0
+
+model:
+  name_or_path: /data/vlm/.cache/huggingface/hub/models--meta-llama--Llama-3.1-8B-Instruct/snapshots/0e9e39f249a16976918f6564b8830bc894c89659
+  trust_remote_code: false
+
+calibration:
+  source: hf_dataset
+  path: /data/vlm/jlk/Quant/CodeSensiQuant/quant/cache/datasets/magicoder_instruction_response/1a1653016dcf0c0de15d5758c1d87095685622f6
+  name: null
+  split: train
+  shuffle: true
+  use_chat_template: true
+  system_prompt: You are an expert Python programmer.
+  user_template: "{instruction}"
+  assistant_template: "{response}"
+
+quantization_defaults:
+  model_seqlen: 4096
