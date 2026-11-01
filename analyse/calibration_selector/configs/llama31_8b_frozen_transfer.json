@@ -1,0 +1,23 @@
+{
+  "model_name": "Llama-3.1-8B-Instruct",
+  "expected_model_type": "llama",
+  "baseline_prefix": "llama31-8b-instruct",
+  "disable_thinking": false,
+  "source_base": "quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-1bit-1x8-magicoder-hf",
+  "source_donor": "quant/outputs/aqlm/meta-llama-3-8b-instruct-aqlm-2bit-1x16-magicoder-hf",
+  "base": "quant/outputs/aqlm/meta-llama-3.1-8b-instruct-aqlm-1bit-1x8-magicoder-formal-hf",
+  "donor": "quant/outputs/aqlm/meta-llama-3.1-8b-instruct-aqlm-2bit-1x16-magicoder-formal-hf",
+  "fp16": "/data/vlm/.cache/huggingface/hub/models--meta-llama--Llama-3.1-8B-Instruct/snapshots/0e9e39f249a16976918f6564b8830bc894c89659",
+  "drift": "analyse/calibration_selector/cache/llama31-8b-aqlm1-to-aqlm2-magicoder-s32-t1024.json",
+  "selector_anchors": [3.60, 3.85],
+  "selectors": {
+    "logreg_rank": "analyse/selector_training_pipeline/runs/llama3_8b_code-aligned/logreg_rank/selector.json",
+    "mlp_rank": "analyse/selector_training_pipeline/runs/llama3_8b_code-aligned/mlp_rank/selector.json"
+  },
+  "random_seeds": [1, 2, 3],
+  "profile_name": "llama31_8b_instruct_aqlm_selector_transfer",
+  "run_prefix": "llama31-8b-instruct-aqlm-llama3-transfer",
+  "output_table": "analyse/calibration_selector/tables/llama31_8b_frozen_selector_inference.jsonl",
+  "output_plan": "analyse/calibration_selector/plans/llama31_8b_frozen_selector_transfer.json",
+  "output_profile": "eval/profiles/sensitivity/llama31_8b_instruct_aqlm_selector_transfer.sh"
+}

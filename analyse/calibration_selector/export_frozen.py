@@ -67,8 +67,37 @@ def random_item(catalog: Catalog, target: float, seed: int) -> dict[str, Any]:
                    'rng_seed': f'{seed}:{target:.6f}'}
 
 
+def export_baselines(config: dict[str, Any]) -> list[dict[str, str]]:
+    prefix = config.get('baseline_prefix', 'qwen3-14b')
+    if not prefix or any(c in prefix for c in '\n\r|;'):
+        raise ValueError('Unsafe baseline prefix')
+    return [
+        {'run_name': f'{prefix}-fp16', 'model': config['fp16'], 'dtype': 'fp16'},
+        {'run_name': f'{prefix}-aqlm-1bit-1x8-magicoder-formal', 'model': config['base'], 'dtype': 'auto'},
+        {'run_name': f'{prefix}-aqlm-2bit-1x16-magicoder-formal', 'model': config['donor'], 'dtype': 'auto'},
+    ]
+
+
+def profile_lines(config: dict[str, Any], baselines: list[dict[str, Any]],
+                  items: list[dict[str, Any]], plan_path: Path) -> list[str]:
+    disable_thinking = config.get('disable_thinking', True)
+    if not isinstance(disable_thinking, bool):
+        raise ValueError('disable_thinking must be a boolean')
+    lines = ['#!/usr/bin/env bash', '', f"PROFILE_NAME={quote_bash(config['profile_name'])}",
+             f'DISABLE_THINKING={int(disable_thinking)}', '',
+             '# Frozen source selectors; no target-model task feedback or retraining.',
+             '# Source BPW anchors are mapped to native target budgets, rounded to two decimals.',
+             f'# Plan: {plan_path}', 'RUN_SPECS=(']
+    for item in baselines + items:
+        lines.append('  ' + quote_bash(f"{item['run_name']}|{item['model']}|{item.get('dtype', 'auto')}|none"))
+        if 'target_bpw' in item:
+            lines.append(f"  # target_bpw={item['target_bpw']:.2f} estimated_bpw={item['bpw']:.6f} "
+                         f"modules={len(item['selected_modules'])} signature={item['signature']}")
+    return lines + [')', '']
+
+
 def main():
-    parser = argparse.ArgumentParser(description='Export frozen source selectors to Qwen3; no fitting or task labels.')
+    parser = argparse.ArgumentParser(description='Export frozen source selectors to dense Qwen3/Llama; no fitting or task labels.')
     parser.add_argument('--config', default='analyse/calibration_selector/configs/qwen3_14b_frozen_transfer.json')
     parser.add_argument('--overwrite', action='store_true')
     args = parser.parse_args()
@@ -90,8 +119,11 @@ def main():
                 'num_attention_heads', 'num_key_value_heads', 'vocab_size'):
         if low.get(key) != high.get(key):
             raise ValueError(f'Base/donor architecture mismatch: {key}')
-    if low['model_type'] != 'qwen3':
-        raise ValueError('This export config expects dense Qwen3 checkpoints')
+    expected_type = cfg.get('expected_model_type', 'qwen3')
+    if expected_type not in ('qwen3', 'llama') or low['model_type'] != expected_type:
+        raise ValueError(f'Expected supported dense {expected_type} checkpoints')
+    if expected_type == 'llama' and ('baseline_prefix' not in cfg or cfg.get('disable_thinking') is not False):
+        raise ValueError('Llama exports require an explicit baseline_prefix and disable_thinking=false')
     for model, bits in ((low, 8), (high, 16)):
         q = model['quantization_config']
         if (q['quant_method'], q['num_codebooks'], q['nbits_per_codebook'],
@@ -137,11 +169,9 @@ def main():
             item = random_item(target, physical, seed)
             item['run_name'] = f"{cfg['run_prefix']}-random-target{physical:.2f}-seed{seed}"
             items.append(item)
-    baselines = [
-        {'run_name': 'qwen3-14b-fp16', 'model': cfg['fp16'], 'dtype': 'fp16'},
-        {'run_name': 'qwen3-14b-aqlm-1bit-1x8-magicoder-formal', 'model': cfg['base'], 'dtype': 'auto'},
-        {'run_name': 'qwen3-14b-aqlm-2bit-1x16-magicoder-formal', 'model': cfg['donor'], 'dtype': 'auto'},
-    ]
+    baselines = export_baselines(cfg)
+    if len({item['run_name'] for item in baselines + items}) != len(baselines + items):
+        raise ValueError('Duplicate run names')
     if any(file_digest(cfg['selectors'][name]) != value for name, value in selector_hashes.items()):
         raise RuntimeError('Frozen selector changed during export')
     table = outputs['output_table']
@@ -157,18 +187,10 @@ def main():
             'params': target.params, 'mappings': mappings, 'baselines': baselines, 'selected': items,
             'checkpoint_signatures': {key: checkpoint_signature(cfg[key]) for key in ('base', 'donor')}}
     write_json(outputs['output_plan'], plan)
-    lines = ['#!/usr/bin/env bash', '', f"PROFILE_NAME={quote_bash(cfg['profile_name'])}",
-             'DISABLE_THINKING=1', '', '# Frozen Qwen2.5 logistic and MLP; no Qwen3 task feedback or retraining.',
-             '# Source BPW anchors are mapped to native Qwen3 budgets, rounded to two decimals.',
-             f"# Plan: {outputs['output_plan']}", 'RUN_SPECS=(']
-    for item in baselines + items:
-        lines.append('  ' + quote_bash(f"{item['run_name']}|{item['model']}|{item.get('dtype', 'auto')}|none"))
-        if 'target_bpw' in item:
-            lines.append(f"  # target_bpw={item['target_bpw']:.2f} estimated_bpw={item['bpw']:.6f} "
-                         f"modules={len(item['selected_modules'])} signature={item['signature']}")
+    lines = profile_lines(cfg, baselines, items, outputs['output_plan'])
     profile = outputs['output_profile']
     profile.parent.mkdir(parents=True, exist_ok=True)
-    profile.write_text('\n'.join(lines + [')', '']))
+    profile.write_text('\n'.join(lines))
     print(f"Wrote {table}\nWrote {outputs['output_plan']}\nWrote {profile}; no evaluations started.")
 
 

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import torch
 
-from analyse.calibration_selector.export_frozen import map_rows, random_item
+from analyse.calibration_selector.export_frozen import export_baselines, map_rows, profile_lines, random_item
 from analyse.learnable_selector.train_learnable_selector import feature_dict
 from analyse.selector_training_pipeline.tests.test_learning import fixture
 from analyse.sensitivity_selector.select_aqlm_baselines import ModuleUnit, random_modules_candidate
@@ -17,6 +17,34 @@ from analyse.sensitivity_selector.select_aqlm_mixed import ALL_LINEAR, infer_par
 
 
 class FrozenExportTest(unittest.TestCase):
+    def test_llama_parameter_count_matches_dense_model(self):
+        from transformers import LlamaConfig, LlamaForCausalLM
+
+        cfg = LlamaConfig(hidden_size=16, intermediate_size=32, num_hidden_layers=2,
+                          num_attention_heads=4, num_key_value_heads=2, vocab_size=37)
+        with torch.device('meta'):
+            model = LlamaForCausalLM(cfg)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'config.json').write_text(cfg.to_json_string())
+            self.assertEqual(infer_params(tmp), sum(p.numel() for p in model.parameters()))
+
+    def test_profile_names_and_thinking_defaults_preserve_qwen_and_support_llama(self):
+        cfg = {'profile_name': 'transfer', 'fp16': '/source', 'base': '/low', 'donor': '/high'}
+        baselines = export_baselines(cfg)
+        self.assertEqual(baselines[0]['run_name'], 'qwen3-14b-fp16')
+        self.assertIn('DISABLE_THINKING=1', profile_lines(cfg, baselines, [], Path('/plan')))
+        llama = cfg | {'baseline_prefix': 'llama31-8b-instruct', 'disable_thinking': False}
+        baselines = export_baselines(llama)
+        self.assertEqual(baselines[0]['run_name'], 'llama31-8b-instruct-fp16')
+        self.assertEqual(baselines[1]['run_name'], 'llama31-8b-instruct-aqlm-1bit-1x8-magicoder-formal')
+        lines = profile_lines(llama, baselines, [], Path('/plan'))
+        self.assertIn('DISABLE_THINKING=0', lines)
+        self.assertNotIn('DISABLE_THINKING=1', lines)
+        with self.assertRaises(ValueError):
+            profile_lines(llama | {'disable_thinking': 'false'}, baselines, [], Path('/plan'))
+        with self.assertRaises(ValueError):
+            export_baselines(cfg | {'baseline_prefix': 'bad|prefix'})
+
     def test_qwen3_parameter_count_matches_dense_model(self):
         from transformers import Qwen3Config, Qwen3ForCausalLM
 

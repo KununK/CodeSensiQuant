@@ -445,3 +445,47 @@ CUDA_VISIBLE_DEVICES=1 python eval/utils/model_size_report.py \
   --json-output eval/outputs/model_size/llama3_8b_instruct_aqlm_random_modules.json \
   --measure-runtime-load
 ```
+
+## 9. Llama 3.1 Frozen Selector Transfer
+
+`configs/llama31_8b_frozen_transfer.json` freezes the existing Llama-3 aligned
+`logreg_rank` and `mlp_rank` artifacts. It uses only Llama-3.1 calibration drift,
+not target-model 4data labels or retraining. Source budget anchors are 3.60 and
+3.85; deployment budgets are mapped through the source/target checkpoint costs
+and rounded to two decimals. Random controls use actual seeds 1, 2, and 3.
+
+The source FP16 model is read from the user-downloaded HF snapshot. Quantized
+HF checkpoints and the separately tokenized 1024x4096 calibration cache are
+copied from the quantization server. Original per-layer quantization files stay
+on that server. No source-model copy under `quant/outputs/source` is required.
+
+```bash
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+python -m analyse.calibration_selector.collect_module_features \
+  --base quant/outputs/aqlm/meta-llama-3.1-8b-instruct-aqlm-1bit-1x8-magicoder-formal-hf \
+  --donor quant/outputs/aqlm/meta-llama-3.1-8b-instruct-aqlm-2bit-1x16-magicoder-formal-hf \
+  --calibration quant/cache/aqlm/magicoder-llama31-8b-instruct-1024x4096.pth \
+  --num-samples 32 --tokens-per-sample 1024 --dtype auto --device cuda:0 \
+  --output analyse/calibration_selector/cache/llama31-8b-aqlm1-to-aqlm2-magicoder-s32-t1024.json
+
+python -m analyse.calibration_selector.export_frozen \
+  --config analyse/calibration_selector/configs/llama31_8b_frozen_transfer.json
+```
+
+Both commands refuse to overwrite existing outputs without an explicit
+`--overwrite`. The generated profile includes FP16, 1-bit, 2-bit, four frozen
+selector allocations, and six random allocations (13 configurations). It keeps
+the existing Llama evaluation prompt protocol; no Qwen thinking option is passed.
+
+```bash
+export MODEL_PROFILE=eval/profiles/sensitivity/llama31_8b_instruct_aqlm_selector_transfer.sh
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 FORCE_RERUN=0 \
+  bash eval/batch/run_4data.sh
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 FORCE_RERUN=0 \
+  bash eval/batch/run_bigcodebench.sh
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 python eval/utils/model_size_report.py \
+  --profile "${MODEL_PROFILE}" \
+  --output eval/outputs/model_size/llama31_8b_instruct_aqlm_selector_transfer.csv \
+  --json-output eval/outputs/model_size/llama31_8b_instruct_aqlm_selector_transfer.json \
+  --local-files-only --measure-runtime-load
+```
