@@ -1,0 +1,24 @@
+run:
+  seed: 0
+
+model:
+  name_or_path: /data/vlm/.cache/huggingface/hub/models--mistralai--Mistral-7B-Instruct-v0.3/snapshots/c170c708c41dac9275d15a8fff4eca08d52bab71
+  trust_remote_code: false
+
+calibration:
+  source: hf_dataset
+  path: /data/vlm/.cache/huggingface/hub/datasets--ise-uiuc--Magicoder-OSS-Instruct-75K-Instruction-Response/snapshots/1a1653016dcf0c0de15d5758c1d87095685622f6
+  name: null
+  split: train
+  shuffle: true
+  use_chat_template: true
+  # The native template already closes each assistant answer with </s>.
+  add_eos_between_samples: false
+  # v0.3's template omits the initial system message for user/assistant pairs.
+  # Keep the same programming instruction explicitly in the user turn.
+  system_prompt: ""
+  user_template: "You are an expert Python programmer.\n\n{instruction}"
+  assistant_template: "{response}"
+
+quantization_defaults:
+  model_seqlen: 4096

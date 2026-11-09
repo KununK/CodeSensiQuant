@@ -1,0 +1,8 @@
+--- a/convert_to_hf.py
++++ b/convert_to_hf.py
+@@ -58,1 +58,1 @@
+-        layer = torch.load(os.path.join(in_path, f"{i}.pth"), weights_only=False)
++        layer = torch.load(os.path.join(in_path, f"{i}.pth"), map_location="cpu", weights_only=False)
+@@ -71,1 +71,1 @@
+-    for key, value in torch.load(os.path.join(in_path, "not_quantized_weights.pt")).items():
++    for key, value in torch.load(os.path.join(in_path, "not_quantized_weights.pt"), map_location="cpu").items():

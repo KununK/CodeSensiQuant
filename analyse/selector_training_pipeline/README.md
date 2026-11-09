@@ -1,7 +1,7 @@
 # Target-Model Selector Training Pipeline
 
 本目录将 Qwen 主线的任务反馈 → oracle 组合 → calibration features → logistic
-selector 训练整理成可重复运行的流程。当前支持 dense Llama/Qwen2 系列的 AQLM
+selector 训练整理成可重复运行的流程。当前支持 dense Llama/Qwen2/Mistral 系列的 AQLM
 1-bit/2-bit HF checkpoint，复用现有正式 4data runner，不重新量化、不修改提示词、
 生成长度或代码测试规则。最终产物是 `selector.json` 基线和 `variants/` 下的三版对照权重；不生成最终测评 profile、
 混合 checkpoint，也不进行 BigCodeBench 测评。
@@ -37,6 +37,73 @@ selector 训练整理成可重复运行的流程。当前支持 dense Llama/Qwen
 
 ## Run
 
+### Mistral-7B-Instruct-v0.3
+
+配置为 `configs/mistral7b_v03_code.json`，使用正式 1-bit/2-bit HF checkpoint 和
+Mistral tokenizer 生成的 Magicoder cache。复用同一反馈、搜索、训练及 allocator
+实现，不使用 Llama/Qwen 的 selector 权重或手工层编号。
+
+Mistral 的四个正式代码 runner 保持原提示词、生成长度和执行评分；只在输入已含
+原生 BOS 时避免再添加 BOS，输出按完整 token 上下文解码后取后缀，防止单独解码
+生成部分时丢失第一个缩进空格。其他模型沿用原有 tokenization/decode 调用。
+
+```bash
+python -m analyse.selector_training_pipeline \
+  --config analyse/selector_training_pipeline/configs/mistral7b_v03_code.json --plan-only
+
+python -m analyse.selector_training_pipeline \
+  --config analyse/selector_training_pipeline/configs/mistral7b_v03_code.json \
+  --gpus 0,1,2 --workers-per-gpu 2 --smoke
+
+python -m analyse.selector_training_pipeline \
+  --config analyse/selector_training_pipeline/configs/mistral7b_v03_code.json \
+  --gpus 0,1,2 --workers-per-gpu 2 \
+  2>&1 | tee analyse/selector_training_pipeline/logs/mistral7b_v03_code.log
+```
+
+smoke 单独写入 `runs/mistral7b_v03_code-smoke/`；重复运行 smoke 使用 `--resume`。
+正式目录为 `runs/mistral7b_v03_code/`，只跑 smoke 不会训练 selector。
+训练四个预算来自当前模型 1→2 bit 增量字节预算的相同比例，并非 Llama 的 BPW。
+完整训练后使用 `variants/mlp_rank/selector.json` 对齐现有 MLP 主线；保留其他
+固定版本作为诊断，不根据测试结果自动选权重。正式评测预算在导出 profile 时指定。
+
+冻结 Mistral selector 后，正式验证 profile 为：
+`eval/profiles/sensitivity/mistral7b_v03_aqlm_selector_validation.sh`。
+它包含 FP16、完整 1-bit/2-bit、MLP target 2.17/2.35/2.54/2.66/2.75，
+以及 target 2.35/2.66 各三个随机对照（预先固定实际 seed 1/2/3），共 14 组。
+MLP 和随机分配分别保存在同目录的 `mistral7b_v03_aqlm_pipeline_selector.sh`
+和 `mistral7b_v03_aqlm_random_modules.sh`，计划位于本目录 `plans/`。
+随机数初始化沿用历史 `random.Random(f"{seed}:{target_bpw:.6f}")`；trial 0/1/2
+只是显示编号。两种分配都按全部七个模块选中时整层替换的同一规则加载。
+
+4data 和 BigCodeBench 使用同一 profile，不重新打分、抽样或重训。
+两者在不同输出目录保存结果；4data 的量化 baseline 已在训练 pipeline 内测过，
+本验证 profile 会在标准 `eval/outputs/` 下重新记录，不自动复用训练目录。
+4data 仍是开发反馈；BigCodeBench 才是未参与这次搜索的独立验证。
+Target BPW 是预算上限，不是实际 BPW，不能把取整后的 target 当作原训练预算。
+
+```bash
+CUDA_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+MODEL_PROFILE=eval/profiles/sensitivity/mistral7b_v03_aqlm_selector_validation.sh \
+FORCE_RERUN=0 LIMIT= RUN_FILTER= bash eval/batch/run_4data.sh
+
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+MODEL_PROFILE=eval/profiles/sensitivity/mistral7b_v03_aqlm_selector_validation.sh \
+FORCE_RERUN=0 LIMIT= RUN_FILTER= bash eval/batch/run_bigcodebench.sh
+
+CUDA_VISIBLE_DEVICES=2 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+python eval/utils/model_size_report.py \
+  --profile eval/profiles/sensitivity/mistral7b_v03_aqlm_selector_validation.sh \
+  --output eval/outputs/model_size/mistral7b_v03_aqlm_selector_validation.csv \
+  --json-output eval/outputs/model_size/mistral7b_v03_aqlm_selector_validation.json \
+  --local-files-only --measure-runtime-load
+```
+
+BPW 对照以 `loaded tensor bpw` 实测列为准；`dtype_theoretical` 的 16-bit
+估算不是 AQLM 的真实加载占用。生成分配和 BPW 静态检查不等于已完成 GPU 测评。
+
+### Llama/Qwen
+
 在 CodeSensiQuant 根目录、项目环境中执行。默认配置使用现有正式 Llama 量化
 checkpoint 和已有 drift，不使用旧 adapter、causal ranker 或 Qwen selector 权重。
 
@@ -69,8 +136,15 @@ python -m analyse.selector_training_pipeline \
 物理 GPU 编号，每个进程只看到其分配的一张卡。`--workers-per-gpu` 默认 1，设为
 2 必须显式指定 `--gpus`，不重复填写 GPU 编号。空闲 worker 从共享队列领取下一个
 模型配置，相同配置不会被同时测两次；错误后停止领取新任务，已启动任务结束后报错。
-逐层阶段最多六个进程；baseline 仅两个配置，组合搜索每轮四个训练预算，最多四个
-进程，不能全程占满六个 worker。搜索按轮同步，避免调度快慢改变候选和训练标签。
+baseline 和所有逐层降级配置放入同一个共享队列，启动时即可运行两个 baseline 和
+四个逐层配置，共六个进程；任务完成的 worker 立即领取下一个配置。逐层评测本身
+不依赖 baseline 的结果，只在全部完成后统一计算层排名。待评测配置不足时不强制
+占满六个并发位。组合搜索每轮四个训练预算，最多四个进程，仍按轮同步等待真实
+反馈，不提前生成依赖上一轮结果的候选，避免调度快慢改变候选和训练标签。
+`--plan-only` 的 `initial_feedback_jobs` 和 `max_initial_feedback_parallelism`
+分别显示共享队列大小及其并发上限。评测参数、每模型四套数据集顺序、替换规则和
+训练方法不变；已完成的单项测评仍按原规则跳过。修改前启动的旧 run 仍受代码
+指纹检查保护，不会默默忽略实现变化后混用结果。
 默认最多 82 个不同模型配置、每项 963 个
 任务；其中 34 个 baseline/逐层配置、最多 48 个组合提案。去重会减少实际任务数。
 这是长时间任务，不能按上次 64 道 MBPP 少量反馈实验估算耗时。

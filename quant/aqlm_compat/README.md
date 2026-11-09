@@ -1,5 +1,115 @@
 # Qwen3 AQLM Compatibility
 
+## Mistral-7B-Instruct-v0.3 Formal Quantization
+
+Mistral uses the existing external AQLM backend. No AQ algorithm changes or
+selector-training changes are introduced by this launcher. Formal settings are
+identical to the Qwen3/Llama3.1 launchers: 1024 sequences, 128 validation samples,
+4096 tokens, AQ max_epochs=1000 / steps_per_epoch=100 / init_max_iter=100,
+relative MSE tolerance 0.01, block fine-tuning batch 32 / max epochs 10 /
+early stop 3 / keep best, local batch 1, BF16, eager attention and activation
+offload. The only 1-bit/2-bit algorithm difference is index width 8/16.
+
+The pinned source is the user-downloaded HF snapshot
+`c170c708c41dac9275d15a8fff4eca08d52bab71`. HF loading uses the indexed
+`model-0000*-of-00003.safetensors` shards, not the separate native-Mistral
+`consolidated.safetensors` file. Do not sum both formats as one model.
+
+Prepare the **Mistral-specific** token cache once, using the same pinned Magicoder
+dataset and seed as earlier experiments:
+
+```bash
+cd /data/vlm/jlk/Quant/CodeSensiQuant
+HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 .venv/bin/python quant/make_aqlm_calibration.py \
+  --config quant/aqlm_compat/mistral7b_v03_magicoder.offline.yaml \
+  --output quant/cache/aqlm/magicoder-mistral7b-instruct-v03-1024x4096.pth \
+  --num-samples 1024 --model-seqlen 4096 --source-samples 8192 --seed 0
+```
+
+The v0.3 native chat template silently omits the initial system message in a
+teacher-forced user/assistant pair. The YAML therefore places the same Python
+programming instruction explicitly in the user text, with an empty system
+message. The native template already inserts BOS/EOS; tokenization uses
+`add_special_tokens=False` and this YAML disables additional inter-sample EOS.
+Other model configs retain their previous EOS behavior by default. The builder
+records formatting and EOS policy in the metadata; it does not generate answers.
+
+Before formal quantization, source-model checks can run on one free GPU:
+
+```bash
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+.venv/bin/python quant/aqlm_compat/smoke_mistral_source.py \
+  --model /data/vlm/.cache/huggingface/hub/models--mistralai--Mistral-7B-Instruct-v0.3/snapshots/c170c708c41dac9275d15a8fff4eca08d52bab71 \
+  --calibration quant/cache/aqlm/magicoder-mistral7b-instruct-v03-1024x4096.pth \
+  --output quant/logs/aqlm/mistral7b_v03_source_check.json
+```
+
+This uses BF16/eager, checks cached versus full logits, replays 32 blocks through
+the actual AQLM activation-offload path on two short samples, and generates six
+synthetic functions. It is not a full quantization run or a benchmark score.
+Completion checks decode the input plus generated tokens together before taking
+the suffix; decoding the suffix alone can lose a leading indentation space with
+this tokenizer. Formal code runners now use this same Mistral-only boundary
+handling through `eval/utils/generation_tokens.py`; Qwen/Llama calls are unchanged.
+
+Start the two formal runs in separate terminals:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 bash quant/aqlm_compat/quantize_mistral7b_v03.sh 1
+CUDA_VISIBLE_DEVICES=1 bash quant/aqlm_compat/quantize_mistral7b_v03.sh 2
+```
+
+Outputs use `quant/outputs/aqlm/mistral-7b-instruct-v0.3-aqlm-{1bit-1x8,2bit-1x16}-magicoder-formal`;
+logs use the matching basename under `quant/logs/aqlm/`. The launcher refuses
+nonempty output directories unless explicit `--resume` is provided. It accepts
+no algorithm overrides, so smoke settings cannot accidentally replace formal
+settings. `DRY_RUN=1` prints the command without creating outputs or loading weights.
+`MISTRAL_MODEL`, `CALIBRATION`, `AQLM_ROOT`, `OUTPUT_DIR`, and `LOG_PATH` can select
+different filesystem locations; when using another server, sync the calibration
+cache **and** its `.meta.json` and keep the model path consistent with metadata.
+
+Interrupted runs append `--resume` to the same command. The preflight records a
+`formal_launch.json` before starting, since upstream AQLM saves `args.pt` only at
+the end; resume validates the original input hashes and formal settings. Existing
+Qwen/Llama outputs and launchers are not changed.
+
+After completion, convert with the same backend's `convert_to_hf.py`, using the
+original Mistral snapshot as the config/tokenizer source. Outputs use the original
+checkpoint name plus `-hf`. `convert_cpu.patch` adds `map_location="cpu"` to the
+converter's layer/unquantized loads, because saved layers may retain CUDA storage
+tags. It does not change codebooks or packing, and allows GPU-free conversion.
+Apply only after checking the external backend diff; it is already applied here.
+
+`check_mistral_hf.py` compares all 739 tensors against the original 32 layer
+checkpoints and non-quantized weights: exact FP16 casts and signed int8/int16
+packing, finite tensors, all 224 codebooks, formal args and complete layer logs.
+Tokenizer comparison uses the loaded backend pipeline/template/special tokens,
+not byte-identical JSON: Transformers updates serialization and saves the native
+template in `chat_template.jinja` without changing its behavior.
+
+Example verification after conversion (activate the project environment so ninja
+is on PATH, and select a free GPU):
+
+```bash
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+python -m quant.aqlm_compat.check_mistral_hf \
+  --checkpoint quant/outputs/aqlm/mistral-7b-instruct-v0.3-aqlm-2bit-1x16-magicoder-formal \
+  --model quant/outputs/aqlm/mistral-7b-instruct-v0.3-aqlm-2bit-1x16-magicoder-formal-hf \
+  --output quant/logs/aqlm/mistral7b-v03-2bit-hf-check.json --cuda
+```
+
+The optional CUDA checks cover cached/full logits, official AQLM kernel versus
+explicit dequantization, and six synthetic code tasks. Engineering correctness
+and code-task quality are reported separately; failed tasks are not repaired.
+The existing selector training pipeline accepts Mistral with
+`analyse/selector_training_pipeline/configs/mistral7b_v03_code.json`.
+The baseline profile is `eval/profiles/mistral7b_v03_aqlm.sh` (FP16, 1-bit, 2-bit).
+Neither conversion nor verification launches full training automatically.
+`model_size_report.py` prefers shards named by the HF weight index, so the
+source snapshot's additional `consolidated.safetensors` is not counted twice.
+
+## Qwen3 Compatibility
+
 The local AQLM backend needs the accompanying `qwen3_transformers5.patch` before
 quantizing Qwen3. This is an interface compatibility patch, not a change to AQ
 codebook learning, XTX accumulation, beam search, or the optimization objective.

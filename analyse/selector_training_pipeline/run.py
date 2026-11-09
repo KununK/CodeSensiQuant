@@ -64,8 +64,8 @@ def prepare(config_path: str, *, seed: int | None = None) -> tuple[dict[str, Any
         raise ValueError("Checkpoint paths must not contain mixed-spec separators")
     low = json.loads((Path(cfg["base_dir"]) / "config.json").read_text())
     high = json.loads((Path(cfg["donor_dir"]) / "config.json").read_text())
-    if low["model_type"] not in ("llama", "qwen2"):
-        raise ValueError("This version supports dense Llama/Qwen2-family AQLM checkpoints")
+    if low["model_type"] not in ("llama", "qwen2", "mistral"):
+        raise ValueError("This version supports dense Llama/Qwen2/Mistral-family AQLM checkpoints")
     for model_cfg, bits in ((low, 8), (high, 16)):
         quant = model_cfg.get("quantization_config", {})
         if (quant.get("quant_method") != "aqlm" or quant.get("nbits_per_codebook") != bits
@@ -342,8 +342,12 @@ def main() -> None:
         parser.error("--gpus must list distinct physical GPU IDs")
     # Start one slot on each card before using its second slot.
     gpus = gpus * args.workers_per_gpu
+    initial_jobs = (1 if args.smoke else 2) + (min(3, catalog.depth) if args.smoke else catalog.depth)
     preview.update(worker_gpus=gpus, max_parallel_evaluations=len(gpus),
                    workers_per_gpu=args.workers_per_gpu,
+                   initial_feedback_scheduling="shared_queue",
+                   initial_feedback_jobs=initial_jobs,
+                   max_initial_feedback_parallelism=min(len(gpus), initial_jobs),
                    max_baseline_parallelism=min(len(gpus), 1 if args.smoke else 2),
                    max_layer_parallelism=min(len(gpus), 3 if args.smoke else catalog.depth),
                    max_search_round_parallelism=min(len(gpus), len(budgets)))
@@ -375,11 +379,12 @@ def execute(args: argparse.Namespace, cfg: dict[str, Any], catalog: Catalog,
     baseline_jobs = [{"name": "baseline-2bit", "model": catalog.donor_dir}]
     if not args.smoke:
         baseline_jobs.append({"name": "baseline-1bit", "model": catalog.base_dir})
-    baseline = runner.evaluate_many(baseline_jobs)
     layer_jobs = [{"name": f"degrade-layer-{layer:03d}",
                    "model": f"mixed-aqlm:base={catalog.donor_dir};donor={catalog.base_dir};layers={layer};tokenizer={catalog.donor_dir}"}
                   for layer in layers]
-    measured = runner.evaluate_many(layer_jobs)
+    # Interventions need baseline results only for ranking, not for generation.
+    measured = runner.evaluate_many([*baseline_jobs, *layer_jobs])
+    baseline = {job["name"]: measured[job["name"]] for job in baseline_jobs}
     ranking = layer_feedback(baseline["baseline-2bit"], {layer: measured[f"degrade-layer-{layer:03d}"] for layer in layers})
     write_json(work / "layer_feedback.json", {"baseline": baseline, "ranking": ranking})
     if args.smoke:

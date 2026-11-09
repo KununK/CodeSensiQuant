@@ -220,6 +220,10 @@ def main() -> None:
 
     model_cfg = cfg["model"]
     calib_cfg = dict(cfg["calibration"])
+    add_eos_between_samples = calib_cfg.get("add_eos_between_samples", True)
+    if not isinstance(add_eos_between_samples, bool):
+        raise ValueError("calibration.add_eos_between_samples must be a boolean")
+    add_eos_between_samples = add_eos_between_samples and not args.no_eos_between_samples
     model_seqlen = int(
         args.model_seqlen
         if args.model_seqlen is not None
@@ -241,7 +245,7 @@ def main() -> None:
         texts=texts,
         num_samples=args.num_samples,
         model_seqlen=model_seqlen,
-        add_eos_between_samples=not args.no_eos_between_samples,
+        add_eos_between_samples=add_eos_between_samples,
     )
 
     if len(sequences) < args.num_samples:
@@ -263,6 +267,8 @@ def main() -> None:
         "source_samples_limit": source_samples,
         "leftover_tokens": leftover_tokens,
         "seed": seed,
+        "add_eos_between_samples": add_eos_between_samples,
+        "formatting": calib_cfg,
         "shape": [list(sequence.shape) for sequence in sequences[:3]],
     }
     meta_path = output.with_suffix(output.suffix + ".meta.json")

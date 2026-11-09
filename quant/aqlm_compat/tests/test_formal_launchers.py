@@ -42,6 +42,25 @@ class FormalLauncherTests(unittest.TestCase):
         args = command('quantize_llama31_8b.sh', 1, '--resume')
         self.assertEqual(args[-1], '--resume')
 
+    def test_mistral_matches_formal_algorithm_and_uses_distinct_paths(self):
+        for bits, width in ((1, 8), (2, 16)):
+            reference = command('quantize_llama31_8b.sh', bits)
+            args = command('quantize_mistral7b_v03.sh', bits)
+            self.assertEqual(args[args.index('--num_codebooks=1'):],
+                             reference[reference.index('--num_codebooks=1'):])
+            self.assertIn('Mistral-7B-Instruct-v0.3', args[2])
+            self.assertIn('magicoder-mistral7b-instruct-v03-1024x4096.pth', args[3])
+            self.assertTrue(args[args.index('--save') + 1].endswith(
+                f'mistral-7b-instruct-v0.3-aqlm-{bits}bit-1x{width}-magicoder-formal'))
+            self.assertNotIn('--resume', args)
+            self.assertEqual(command('quantize_mistral7b_v03.sh', bits, '--resume')[-1], '--resume')
+
+    def test_mistral_rejects_accidental_smoke_overrides(self):
+        for extra in (('--finetune_max_epochs=1',), ('--resume', '--finetune_batch_size=4')):
+            result = subprocess.run(['bash', str(ROOT / 'quant/aqlm_compat/quantize_mistral7b_v03.sh'), '1', *extra],
+                                    env=dict(os.environ, DRY_RUN='1'), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

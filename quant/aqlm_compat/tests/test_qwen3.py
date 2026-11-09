@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import torch
 from safetensors.torch import save_file
-from transformers import AutoModelForCausalLM, LlamaConfig, Qwen2Config, Qwen3Config
+from transformers import AutoModelForCausalLM, LlamaConfig, MistralConfig, Qwen2Config, Qwen3Config
 
 
 BACKEND = Path(os.environ.get('AQLM_ROOT', '/data/vlm/jlk/Quant/AQLM')).resolve()
@@ -33,6 +33,8 @@ def tiny_model(config_class=Qwen3Config, layers=2):
                           num_key_value_heads=2, head_dim=16, max_position_embeddings=64,
                           attention_dropout=0.0, tie_word_embeddings=False)
     config._attn_implementation = 'eager'
+    if config.model_type == 'mistral':
+        config.sliding_window = None
     return AutoModelForCausalLM.from_config(config).eval()
 
 
@@ -44,8 +46,8 @@ class CompatibilityTests(unittest.TestCase):
         cpu_only.start()
         self.addCleanup(cpu_only.stop)
 
-    def test_capture_and_replay_qwen3_qwen2_llama(self):
-        for cls in (Qwen3Config, Qwen2Config, LlamaConfig):
+    def test_capture_and_replay_qwen3_qwen2_llama_mistral(self):
+        for cls in (Qwen3Config, Qwen2Config, LlamaConfig, MistralConfig):
             with self.subTest(model=cls.model_type):
                 model = tiny_model(cls)
                 data = [torch.randint(0, 96, (1, 8)) for _ in range(2)]
@@ -114,10 +116,10 @@ class CompatibilityTests(unittest.TestCase):
             codes.flatten()[:4] = torch.tensor([0, codebook_size // 2 - 1, codebook_size // 2, codebook_size - 1])
             return codes, books
 
-        for bits in (8, 16):
-            with self.subTest(bits=bits), tempfile.TemporaryDirectory() as directory:
+        for cls, bits in ((cls, bits) for cls in (Qwen3Config, MistralConfig) for bits in (8, 16)):
+            with self.subTest(model=cls.model_type, bits=bits), tempfile.TemporaryDirectory() as directory:
                 directory = Path(directory)
-                model = tiny_model(layers=1)
+                model = tiny_model(cls, layers=1)
                 layer = model.model.layers[0]
                 with patch('src.aq.init_aq_kmeans', side_effect=init_codebooks):
                     for name, linear in find_sublayers(layer).items():
@@ -129,8 +131,10 @@ class CompatibilityTests(unittest.TestCase):
                 save_not_quantized_weights(model, directory)
                 state, exclusions = converter.get_converted_state_dict(model.config, bits, directory)
                 self.assertIn('lm_head', exclusions)
-                for norm in ('self_attn.q_norm.weight', 'self_attn.k_norm.weight',
-                             'input_layernorm.weight', 'post_attention_layernorm.weight'):
+                norms = ['input_layernorm.weight', 'post_attention_layernorm.weight']
+                if cls is Qwen3Config:
+                    norms += ['self_attn.q_norm.weight', 'self_attn.k_norm.weight']
+                for norm in norms:
                     torch.testing.assert_close(state['model.layers.0.' + norm], layer.state_dict()[norm].half())
                 config = converter.update_config(model.config.to_dict(),
                                                  dict(nbits_per_codebook=bits, num_codebooks=1,

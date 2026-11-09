@@ -19,6 +19,7 @@ from tqdm import tqdm
 from transformers import StoppingCriteria, StoppingCriteriaList
 
 from model_loading import load_model_and_tokenizer_from_config
+from generation_tokens import decode_continuation, tokenize_prompt
 
 
 REQUIRED_COLUMNS = {"task_id", "prompt", "test", "entry_point"}
@@ -225,7 +226,7 @@ def build_prompt(task: dict[str, Any], cfg: dict[str, Any]) -> str:
 
 
 def generate_completion(model: Any, tokenizer: Any, prompt: str, cfg: dict[str, Any]) -> str:
-    inputs = tokenizer(prompt, return_tensors="pt")
+    inputs = tokenize_prompt(model, tokenizer, prompt)
     inputs = {key: value.to(input_device(model)) for key, value in inputs.items()}
 
     gen_cfg = cfg["generation"]
@@ -250,8 +251,7 @@ def generate_completion(model: Any, tokenizer: Any, prompt: str, cfg: dict[str, 
     with torch.inference_mode():
         output_ids = model.generate(**inputs, **generate_kwargs)
 
-    new_tokens = output_ids[0, inputs["input_ids"].shape[-1] :]
-    return tokenizer.decode(new_tokens, skip_special_tokens=True)
+    return decode_continuation(model, tokenizer, inputs["input_ids"][0], output_ids[0])
 
 
 def clean_completion(raw_text: str, cfg: dict[str, Any]) -> str:

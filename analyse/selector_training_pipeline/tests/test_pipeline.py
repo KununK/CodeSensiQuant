@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock
 from unittest.mock import patch
 
 from analyse.selector_training_pipeline.core import Catalog, layer_feedback, propose
@@ -38,10 +38,12 @@ class FakeRunner:
         self.cat = cat
         self.calls = 0
         self.cache = {}
+        self.batches = []
 
     def evaluate_many(self, jobs):
         from eval.utils.model_loading import parse_mixed_aqlm_spec
 
+        self.batches.append([dict(job) for job in jobs])
         for job in jobs:
             if job["name"] in self.cache:
                 continue
@@ -85,10 +87,11 @@ class PipelineTests(unittest.TestCase):
                     active[gpu] -= 1
                 return feedback(1)
 
-            jobs = [{"name": f"job-{i}", "model": f"model-{i}"} for i in range(17)]
+            names = ['baseline-2bit', 'baseline-1bit', *[f'degrade-layer-{i:03d}' for i in range(32)]]
+            jobs = [{"name": name, "model": f"model-{i}"} for i, name in enumerate(names)]
             with patch.object(runner, "evaluate", side_effect=evaluate):
                 measured = runner.evaluate_many([*jobs, jobs[0]])
-            self.assertEqual(len(measured), 17)
+            self.assertEqual(len(measured), 34)
             self.assertEqual(len(calls), len(set(calls)))
             self.assertEqual(peaks, {"0": 2, "1": 2, "2": 2})
             self.assertEqual(active, {"0": 0, "1": 0, "2": 0})
@@ -106,6 +109,36 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(evaluate.call_count, 1)
             with self.assertRaisesRegex(ValueError, "different model"):
                 runner.evaluate_many([jobs[0], {**jobs[0], "model": "other"}])
+
+    def test_layer_queue_keeps_running_while_both_baselines_are_unfinished(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = FeedbackRunner(root, root, [], 'test', dtype='auto', seed=0,
+                                    gpus=['0', '1', '2', '0', '1', '2'], smoke_limit=None)
+            started = {name: Event() for name in ('baseline-2bit', 'baseline-1bit')}
+            layers_done, lock = Event(), Lock()
+            completed_layers = []
+
+            def evaluate(job, gpu):
+                name = job['name']
+                if name in started:
+                    started[name].set()
+                    if not layers_done.wait(10):
+                        raise RuntimeError('Layers waited unnecessarily for baseline completion')
+                else:
+                    if not all(event.wait(10) for event in started.values()):
+                        raise RuntimeError('Baselines were not started')
+                    with lock:
+                        completed_layers.append(name)
+                        if len(completed_layers) == 32:
+                            layers_done.set()
+                return feedback(1)
+
+            names = [*started, *[f'degrade-layer-{layer:03d}' for layer in range(32)]]
+            with patch.object(runner, 'evaluate', side_effect=evaluate):
+                measured = runner.evaluate_many([{'name': name, 'model': name} for name in names])
+            self.assertEqual(set(measured), set(names))
+            self.assertEqual(len(completed_layers), len(set(completed_layers)))
 
     def test_invalid_worker_parameters_rejected_before_preflight(self):
         for args in (["--workers-per-gpu", "0"], ["--workers-per-gpu", "2"]):
@@ -345,6 +378,17 @@ class PipelineTests(unittest.TestCase):
                 with patch("sys.argv", argv):
                     main()
                 self.assertEqual(constructor.call_args.kwargs["gpus"], ["0", "1", "2", "0", "1", "2"])
+                expected_names = ['baseline-2bit', 'baseline-1bit',
+                                  *[f'degrade-layer-{layer:03d}' for layer in range(cat.depth)]]
+                self.assertEqual([job['name'] for job in runner.batches[0]], expected_names)
+                preview = json.loads((work / 'preview.json').read_text())
+                self.assertEqual(preview['initial_feedback_scheduling'], 'shared_queue')
+                self.assertEqual(preview['max_initial_feedback_parallelism'], 6)
+                layer_report = json.loads((work / 'layer_feedback.json').read_text())
+                self.assertEqual(layer_report['baseline'], {name: runner.cache[name] for name in expected_names[:2]})
+                expected_ranking = layer_feedback(runner.cache['baseline-2bit'], {
+                    layer: runner.cache[f'degrade-layer-{layer:03d}'] for layer in range(cat.depth)})
+                self.assertEqual(layer_report['ranking'], expected_ranking)
                 self.assertTrue((work / "completed.json").is_file())
                 self.assertTrue((work / "selector.json").is_file())
                 self.assertTrue((work / "report.md").is_file())
@@ -356,6 +400,15 @@ class PipelineTests(unittest.TestCase):
                 with patch("sys.argv", argv + ["--resume"]):
                     main()
                 self.assertEqual(runner.calls, calls)
+                with patch('sys.argv', argv + ['--smoke']):
+                    main()
+                smoke_work = Path(str(work) + '-smoke')
+                self.assertEqual([job['name'] for job in runner.batches[-1]], [
+                    'baseline-2bit', 'degrade-layer-000', 'degrade-layer-002', 'degrade-layer-003'])
+                smoke_preview = json.loads((smoke_work / 'preview.json').read_text())
+                self.assertEqual(smoke_preview['initial_feedback_jobs'], 4)
+                self.assertEqual(smoke_preview['max_initial_feedback_parallelism'], 4)
+                self.assertFalse((smoke_work / 'selector.json').exists())
                 cfg["seed"] = 1
                 with patch("sys.argv", argv + ["--resume"]):
                     with self.assertRaisesRegex(ValueError, "changed"):

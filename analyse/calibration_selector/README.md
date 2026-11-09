@@ -489,3 +489,83 @@ CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 python eval/utils/model_size_report.py \
   --json-output eval/outputs/model_size/llama31_8b_instruct_aqlm_selector_transfer.json \
   --local-files-only --measure-runtime-load
 ```
+
+## 10. GPTQ Frozen Selector Transfer
+
+`configs/qwen25_coder_14b_gptq_frozen_transfer.json` reuses the existing
+Qwen2.5-Coder-14B Magicoder GPTQ INT2/INT4 checkpoints. Both source Qwen
+selectors (legacy logistic and pipeline MLP+ranking loss) remain frozen.
+Only same-input GPTQ module drift is newly collected; no task labels,
+selector fitting, or GPTQ requantization is performed.
+
+Deployment targets are **4.60 and 5.10 physical BPW**. The INT2/INT4 packed
+tensor endpoints are 3.60717508/5.41018747 BPW. Equivalent upgrade fractions
+condition the frozen selector at source-domain BPW 3.18270831/3.48349051.
+Module costs remain native GPTQ costs in both feature inputs and allocation;
+this is a frozen cross-quantizer test, not an assertion of identical features.
+The allocator is the existing `score/sqrt(cost)` policy.
+
+Costs include `qweight`, `qzeros`, `scales`, `g_idx`, biases and all remaining
+model tensors, but exclude safetensors headers. The physical parameter-count
+denominator is the exact dense architecture count, including attention biases.
+Historical source-domain budget conditioning retains its original denominator.
+Generated Triton/rotary buffers add roughly 12-22 KiB; the engineering audit
+checks loaded tensor BPW, including these buffers, against the target.
+
+`mixed-gptq:` now accepts the same grouped layer/module replacement fields
+as `mixed-aqlm:`. All seven selected linears replace a complete block;
+partial selections replace only the selected linears. Existing whole-layer
+GPTQ specs retain their replacement behavior. A base-only spec
+(`mixed-gptq:base=CHECKPOINT;backend=triton`) loads a uniform baseline without
+loading any donor, so INT2, INT4 and every mixed run share the Triton backend.
+
+Rebuild inputs and profiles, only when needed:
+
+```bash
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+python -m analyse.calibration_selector.collect_module_features \
+  --backend gptq --gptq-backend triton \
+  --base quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-magicoder \
+  --donor quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int4-magicoder \
+  --calibration quant/cache/aqlm/magicoder-qwen25-coder-14b-1024x4096.pth \
+  --num-samples 32 --tokens-per-sample 1024 --dtype auto --device cuda:0 \
+  --output analyse/calibration_selector/cache/qwen25-coder-14b-gptq2-to-gptq4-magicoder-s32-t1024.json
+
+python -m analyse.calibration_selector.export_gptq
+
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+python -m analyse.calibration_selector.check_gptq_transfer
+```
+
+Collection and export refuse to overwrite without explicit `--overwrite`.
+The engineering audit verifies all ten mixed bit maps and tensor costs,
+all nonquantized base/donor tensors, explicit 2/4-bit dequantization, cached
+decoding, and the public grouped-donor loader. It does not run task benchmarks.
+
+The generated profile contains **13 configurations**: FP16, INT2, INT4,
+two frozen selectors at two budgets, and random seeds 1/2/3 at both budgets.
+Random sampling keeps the existing `random.Random(f"{seed}:{target:.6f}")`
+rule and module enumeration order. No seeds are selected using test results.
+
+Formal evaluations, launched manually:
+
+```bash
+export MODEL_PROFILE=eval/profiles/sensitivity/qwen25_coder_14b_instruct_gptq_selector_transfer.sh
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+FORCE_RERUN=0 LIMIT= RUN_FILTER= bash eval/batch/run_4data.sh \
+  2>&1 | tee eval/logs/batch/qwen25_coder_14b_instruct_gptq_selector_transfer_4data.log
+
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+FORCE_RERUN=0 LIMIT= RUN_FILTER= bash eval/batch/run_bigcodebench.sh \
+  2>&1 | tee eval/logs/batch/qwen25_coder_14b_instruct_gptq_selector_transfer_bigcodebench.log
+
+CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 python eval/utils/model_size_report.py \
+  --profile "${MODEL_PROFILE}" \
+  --output eval/outputs/model_size/qwen25_coder_14b_instruct_gptq_selector_transfer.csv \
+  --json-output eval/outputs/model_size/qwen25_coder_14b_instruct_gptq_selector_transfer.json \
+  --local-files-only --measure-runtime-load
+```
+
+`checkpoint_effective_bpw` measures packed checkpoint tensor bytes;
+`runtime_loaded_tensor_storage_bpw` additionally measures registered runtime
+buffers. Neither includes activations, KV cache or CUDA allocator reservations.

@@ -96,20 +96,33 @@ def parse_mixed_gptq_spec(model_name: str) -> dict[str, Any]:
                 f"{model_name}"
             )
         key, value = part.split("=", 1)
+        if key.strip() in fields:
+            raise ValueError(f"Duplicate mixed-gptq field: {key.strip()}")
         fields[key.strip()] = value.strip()
 
-    missing = {"base", "donor", "layers"} - set(fields)
-    if missing:
-        raise ValueError(f"mixed-gptq spec missing required fields: {sorted(missing)}")
-
-    return {
-        "base": fields["base"],
-        "donor": fields["donor"],
-        "layers": parse_layer_list(fields["layers"]),
-        "tokenizer": fields.get("tokenizer", fields["base"]),
-        "label": fields.get("label", ""),
-        "backend": fields.get("backend", "triton"),
-    }
+    if not fields.get("base"):
+        raise ValueError("mixed-gptq spec requires a nonempty base")
+    for key in fields:
+        if key not in {"base", "tokenizer", "label", "backend"} and not re.fullmatch(
+                r"(?:donor|layers|modules)\d*", key):
+            raise ValueError(f"Unknown mixed-gptq field: {key}")
+        if key.startswith("modules"):
+            suffix = key[len("modules"):]
+            if not all(fields.get(prefix + suffix) for prefix in ("donor", "layers")):
+                raise ValueError(f"mixed-gptq {key} requires matching donor/layers")
+    # A base-only spec pins the same GPTQ backend for uniform-bit baselines.
+    replacement_fields = any(re.fullmatch(r"(?:donor|layers|modules)\d*", key) for key in fields)
+    if replacement_fields:
+        try:
+            result = parse_mixed_aqlm_spec(MIXED_AQLM_PREFIX + raw)
+        except ValueError as exc:
+            raise ValueError(str(exc).replace("mixed-aqlm", "mixed-gptq")) from exc
+    else:
+        result = {"base": fields["base"], "donor": fields["base"], "layers": [],
+                  "replacements": [], "tokenizer": fields.get("tokenizer", fields["base"]),
+                  "label": fields.get("label", "")}
+    result["backend"] = fields.get("backend", "triton")
+    return result
 
 
 def parse_mixed_aqlm_spec(model_name: str) -> dict[str, Any]:
@@ -421,23 +434,41 @@ def _has_cross_donor_replacement_overlap(
 
 def _load_mixed_gptq_model(spec: dict[str, Any], model_kwargs: dict[str, Any]) -> Any:
     base_name = _resolve_model_path(spec["base"])
-    donor_name = _resolve_model_path(spec["donor"])
     layers_to_restore = spec["layers"]
     backend = spec["backend"]
 
     base_model = _load_gptq_model(base_name, model_kwargs, backend)
-    donor_model = _load_gptq_model(donor_name, model_kwargs, backend)
-    _restore_transformer_blocks(base_model, donor_model, layers_to_restore)
+    replacements = spec.get("replacements", [
+        {"donor": spec["donor"], "layers": layers_to_restore, "modules": None}])
+    resolved = [(_resolve_model_path(item["donor"]), item) for item in replacements]
+    if _has_cross_donor_replacement_overlap(resolved):
+        groups = [[entry] for entry in resolved]
+    else:
+        grouped: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        for entry in resolved:
+            grouped.setdefault(entry[0], []).append(entry)
+        groups = list(grouped.values())
+    for group in groups:
+        donor_model = _load_gptq_model(group[0][0], model_kwargs, backend)
+        for _, replacement in group:
+            _restore_transformer_blocks(base_model, donor_model, replacement["layers"],
+                                        replacement.get("modules"))
+        del donor_model
+        # GPTQModel/Accelerate can leave cycles. Collect only after dropping the
+        # caller's reference, otherwise unselected donor weights stay on CUDA.
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     base_model.config.codesensiquant_mixed_gptq = {
         "base": spec["base"],
         "donor": spec["donor"],
         "layers": layers_to_restore,
+        "replacements": replacements,
         "backend": backend,
-        "strategy": "restore_transformer_blocks_from_donor",
+        "strategy": "restore_transformer_blocks_or_modules_from_donor",
     }
 
-    _cleanup_donor_model(donor_model)
     return base_model
 
 

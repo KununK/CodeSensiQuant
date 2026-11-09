@@ -1,0 +1,20 @@
+{
+  "model_name": "Qwen2.5-Coder-14B-Instruct-GPTQ",
+  "source_base": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-1bit-1x8-magicoder-hf",
+  "source_donor": "quant/outputs/aqlm/qwen-qwen2.5-coder-14b-instruct-aqlm-2bit-1x16-magicoder-hf",
+  "base": "quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int2-magicoder",
+  "donor": "quant/outputs/gptq/qwen-qwen2.5-coder-14b-instruct-gptq-int4-magicoder",
+  "fp16": "/data/vlm/.cache/huggingface/hub/models--Qwen--Qwen2.5-Coder-14B-Instruct/snapshots/aedcc2d42b622764e023cf882b6652e646b95671",
+  "drift": "analyse/calibration_selector/cache/qwen25-coder-14b-gptq2-to-gptq4-magicoder-s32-t1024.json",
+  "target_bpws": [4.60, 5.10],
+  "selectors": {
+    "logistic": "analyse/calibration_selector/models/qwen25_coder_14b_instruct_aqlm_calibration_selector_s32_t1024_logreg.json",
+    "mlp_rank": "analyse/selector_training_pipeline/runs/qwen25_coder_14b_code-mlp_rank/selector.json"
+  },
+  "random_seeds": [1, 2, 3],
+  "profile_name": "qwen25_coder_14b_instruct_gptq_selector_transfer",
+  "run_prefix": "qwen25-coder-14b-instruct-gptq-frozen-selector",
+  "output_table": "analyse/calibration_selector/tables/qwen25_coder_14b_gptq_frozen_selector_inference.jsonl",
+  "output_plan": "analyse/calibration_selector/plans/qwen25_coder_14b_gptq_frozen_selector_transfer.json",
+  "output_profile": "eval/profiles/sensitivity/qwen25_coder_14b_instruct_gptq_selector_transfer.sh"
+}

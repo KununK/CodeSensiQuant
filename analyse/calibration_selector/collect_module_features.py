@@ -61,8 +61,10 @@ def parse_args() -> argparse.Namespace:
             "a higher-bit donor model."
         )
     )
-    parser.add_argument("--base", required=True, help="Base AQLM/HF model path, usually 1bit.")
-    parser.add_argument("--donor", required=True, help="Donor AQLM/HF model path, usually 2bit.")
+    parser.add_argument("--base", required=True, help="Low-bit base checkpoint.")
+    parser.add_argument("--donor", required=True, help="Higher-bit donor checkpoint.")
+    parser.add_argument("--backend", choices=("hf", "gptq"), default="hf")
+    parser.add_argument("--gptq-backend", default="triton")
     parser.add_argument("--calibration", required=True, help="Tokenized calibration .pth.")
     parser.add_argument("--output", required=True, help="Output feature JSON.")
     parser.add_argument("--num-samples", type=int, default=16)
@@ -241,6 +243,8 @@ def build_hook(
         metrics.update(tensor_stats("calib_base_output", base_output))
         metrics.update(tensor_stats("calib_donor_output", donor_output))
         metrics.update(compare_tensors(base_output, donor_output))
+        if not all(math.isfinite(value) for value in metrics.values()):
+            raise FloatingPointError(f"Non-finite calibration features: layer={layer} module={module_name}")
         stats[key].add(metrics, elems=base_output.numel(), tokens=leading_token_count(base_output))
 
     return hook
@@ -253,8 +257,19 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         raise FileExistsError(f"Output exists; pass --overwrite: {output}")
 
     device = torch.device(args.device if torch.cuda.is_available() or args.device == "cpu" else "cpu")
-    base = load_model(args.base, args.dtype, args.trust_remote_code, device)
-    donor = load_model(args.donor, args.dtype, args.trust_remote_code, device)
+    backend = getattr(args, "backend", "hf")
+    if backend == "gptq":
+        from eval.utils.model_loading import _load_gptq_model
+
+        kwargs = {"dtype": dtype_arg(args.dtype), "trust_remote_code": args.trust_remote_code,
+                  "device_map": {"": str(device)}}
+        base = _load_gptq_model(args.base, kwargs, args.gptq_backend).eval()
+        donor = _load_gptq_model(args.donor, kwargs, args.gptq_backend).eval()
+    else:
+        base = load_model(args.base, args.dtype, args.trust_remote_code, device)
+        donor = load_model(args.donor, args.dtype, args.trust_remote_code, device)
+    base.requires_grad_(False)
+    donor.requires_grad_(False)
     base_layers = transformer_layers(base)
     donor_layers = transformer_layers(donor)
     modules = parse_modules(args.modules)
@@ -302,6 +317,8 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
 
     return {
         "kind": "module_calibration_features_v1",
+        "backend": backend,
+        "gptq_backend": getattr(args, "gptq_backend", None) if backend == "gptq" else None,
         "base": args.base,
         "donor": args.donor,
         "calibration": args.calibration,

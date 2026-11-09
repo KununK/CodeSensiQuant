@@ -232,27 +232,33 @@ def is_weight_file(filename: str) -> bool:
     return False
 
 
-def local_weight_bytes(model_path: str | Path) -> int | None:
+def local_weight_files(model_path: str | Path) -> list[Path]:
+    """Prefer the HF index over duplicate native-format checkpoint files."""
     root = Path(model_path).expanduser()
     if not root.exists():
-        return None
+        return []
     if root.is_file():
-        return root.stat().st_size if is_weight_file(root.name) else None
+        return [root] if is_weight_file(root.name) else []
+    for filename in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
+        index = root / filename
+        if index.is_file():
+            files = [root / name for name in sorted(set(json.loads(index.read_text())["weight_map"].values()))]
+            if any(not path.is_file() for path in files):
+                raise FileNotFoundError(f"Incomplete HF checkpoint index: {index}")
+            return files
+    return sorted(path for path in root.rglob("*") if path.is_file() and is_weight_file(path.name))
 
-    total = 0
-    matched = False
-    for path in root.rglob("*"):
-        if path.is_file() and is_weight_file(path.name):
-            total += path.stat().st_size
-            matched = True
-    return total if matched else None
+
+def local_weight_bytes(model_path: str | Path) -> int | None:
+    files = local_weight_files(model_path)
+    return sum(path.stat().st_size for path in files) if files else None
 
 
 def safetensors_layer_bytes(model_path: str | Path) -> dict[int, int] | None:
     root = Path(model_path).expanduser()
     if not root.exists():
         return None
-    files = [root] if root.is_file() else sorted(root.rglob("*.safetensors"))
+    files = [path for path in local_weight_files(root) if path.suffix == ".safetensors"]
     if not files:
         return None
 
@@ -283,7 +289,7 @@ def safetensors_layer_module_bytes(
     root = Path(model_path).expanduser()
     if not root.exists():
         return None
-    files = [root] if root.is_file() else sorted(root.rglob("*.safetensors"))
+    files = [path for path in local_weight_files(root) if path.suffix == ".safetensors"]
     if not files:
         return None
 
@@ -426,7 +432,29 @@ def mixed_gptq_checkpoint_bytes(
     spec: dict[str, Any],
     caches: dict[str, Any],
 ) -> tuple[int | None, str]:
-    return mixed_checkpoint_bytes(spec, caches, "mixed_gptq")
+    # Budget packed tensor storage, not safetensors JSON headers. Keep historical
+    # AQLM file-size accounting unchanged.
+    paths = {spec["base"], spec["donor"]} | {
+        item["donor"] for item in spec.get("replacements", [])}
+    tensor_cache = caches.setdefault("gptq_tensor_bytes", {})
+    for model in paths:
+        if not is_local_model(model):
+            return None, "mixed_gptq_remote_unavailable"
+        if model not in tensor_cache:
+            total = 0
+            files = sorted(Path(model).rglob("*.safetensors"))
+            if not files:
+                return None, "mixed_gptq_tensor_unavailable"
+            for path in files:
+                with safe_open(path, framework="pt", device="cpu") as handle:
+                    for key in handle.keys():
+                        view = handle.get_slice(key)
+                        total += math.prod(view.get_shape()) * SAFETENSORS_DTYPE_BYTES[view.get_dtype()]
+            tensor_cache[model] = total
+    local_caches = dict(caches)
+    local_caches["local_weight_bytes"] = tensor_cache
+    total, source = mixed_checkpoint_bytes(spec, local_caches, "mixed_gptq")
+    return total, "mixed_gptq_packed_tensor_bytes" if total is not None else source
 
 
 def mixed_aqlm_checkpoint_bytes(
